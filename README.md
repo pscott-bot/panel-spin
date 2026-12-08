@@ -17,22 +17,34 @@ python3 -m http.server 8123
 | Arrow keys / WASD, or drag | Move the panel |
 | Hold Space | Spin faster (uses the spin meter) |
 | Hold or tap Shift | Stop the spin (uses the spin meter) |
-| Space / Enter / tap | Start or restart |
+| ← / → on the title or game-over screen | Choose Easy, Medium or Hard |
+| Space / Enter / tap, or tap a level | Start or restart |
 
-The spin meter drains while boosting or stopping and recharges otherwise. If it runs dry it locks until it refills past the tick mark. Rocks come faster and more often the longer you survive.
+The spin meter drains while boosting or stopping and recharges otherwise. If it runs dry it locks until it refills past the tick mark. Rocks come faster and more often the longer you survive. Easy, Medium and Hard change how fast they move, how often they come and how quickly the game ramps up.
+
+### Pick-ups
+
+| Colour | Effect |
+|---|---|
+| Green | Shrinks the panel or slows its spin for 8 seconds. About 1 in 10 is a 4-second shield instead: rocks that hit the panel shatter (and score) rather than ending the game. |
+| Purple | Makes the panel 50% longer for 8 seconds. |
+
+Active effects and their seconds remaining show bottom-right.
 
 ## High scores
 
-Scoring a top-10 result asks for three initials in a text box (on phones, tap the box to bring up the keyboard). Enter or Save stores them; your last initials are filled in for next time.
+Each difficulty has its own top 10. Scoring a top-10 result asks for three initials in a text box (on phones, tap the box to bring up the keyboard). Enter or Save stores them, Skip or Esc leaves the table alone; your last initials are filled in for next time.
 
 Scores are shared through a Google Sheet. The game talks to a small Google Apps Script web app attached to the sheet ([`apps-script/Code.gs`](apps-script/Code.gs)). Until that's set up, or if it can't be reached, scores are kept in the player's own browser.
 
 To connect a sheet:
 
-1. Open the Google Sheet (first tab, header row `Initials | Score | Date`).
+1. Open the Google Sheet (first tab, header row `Initials | Score | Date | Difficulty`; rows with no difficulty count as Medium).
 2. **Extensions → Apps Script**, replace the contents of `Code.gs` with [`apps-script/Code.gs`](apps-script/Code.gs), and save.
 3. **Deploy → New deployment**, type **Web app**, *Execute as* **Me**, *Who has access* **Anyone**. Authorise when asked.
 4. Copy the web app URL (ends in `/exec`) into `SCORES_URL` at the top of `game.js`, then commit and push.
+
+After changing the script later, use **Deploy → Manage deployments → Edit → Version: New version** so the URL stays the same.
 
 Anyone who can play can submit a score, so the sheet is open to made-up entries; the script only accepts 3-letter initials and whole-number scores. Delete bad rows straight from the sheet.
 

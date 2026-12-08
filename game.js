@@ -35,6 +35,8 @@ const COLORS = {
   hit: "#fff",
   text: "#fff",
   dim: "#888",
+  green: "#3f6",
+  purple: "#c6f",
 };
 const LINE = 1.6; // vector stroke width
 
@@ -45,9 +47,39 @@ const LINE = 1.6; // vector stroke width
 const SCORES_URL = "https://script.google.com/macros/s/AKfycby_H0SCEJa-eyxaU1YSm5_7D0XPuss6dPR6kg2a7nRBOyOMsQFjU0y0b69EAoIZvqcl/exec";
 const TOP_N = 10;
 
+// ---------- Difficulty levels ----------
+// speed: rock speed multiplier. gap: time-between-rocks multiplier.
+// ramp: how long the game takes to get harder (bigger = slower build-up).
+const LEVELS = {
+  easy: { label: "EASY", speed: 0.75, gap: 1.35, ramp: 1.5 },
+  medium: { label: "MEDIUM", speed: 1, gap: 1, ramp: 1 },
+  hard: { label: "HARD", speed: 1.25, gap: 0.75, ramp: 0.7 },
+};
+const LEVEL_ORDER = ["easy", "medium", "hard"];
+
+// ---------- Power-ups ----------
+// Green: shrink the panel or slow the spin; rarely a shield that smashes rocks.
+// Purple: makes the panel longer (bad).
+const POWER = {
+  greenChance: 0.07,   // chance each spawned object is green
+  purpleChance: 0.05,  // ...or purple
+  shieldShare: 0.1,    // share of greens that are a shield
+  duration: 8,         // seconds for shrink / slow / grow
+  shieldDuration: 4,   // seconds of shield
+  shrink: 0.6,         // panel length while shrunk
+  grow: 1.5,           // panel length while grown
+  slow: 0.4,           // spin multiplier while slowed
+};
+const EFFECTS = [
+  { key: "shield", label: "SHIELD", color: COLORS.green },
+  { key: "shrink", label: "SHRINK", color: COLORS.green },
+  { key: "slow", label: "SLOW SPIN", color: COLORS.green },
+  { key: "grow", label: "GROW", color: COLORS.purple },
+];
+
 // ---------- State ----------
 let W = 0, H = 0, unit = 0;
-const panel = { x: 0, y: 0, vx: 0, vy: 0, length: 0, thickness: 0, angle: 0, spin: SPIN };
+const panel = { x: 0, y: 0, vx: 0, vy: 0, length: 0, baseLength: 0, scale: 1, thickness: 0, angle: 0, spin: SPIN };
 let boost = 1;            // 0..1 meter
 let boostLocked = false;  // true after running dry, until recharged to BOOST_UNLOCK
 let objects = [];
@@ -55,8 +87,16 @@ let state = "ready"; // ready | playing | over
 let elapsed = 0;
 let spawnTimer = 0;
 let score = 0;
-let best = 0;
-try { best = Number(localStorage.getItem("panelSpinBest")) || 0; } catch (e) {}
+let level = "medium";
+try { if (LEVELS[localStorage.getItem("panelSpinLevel")]) level = localStorage.getItem("panelSpinLevel"); } catch (e) {}
+// Medium keeps the original storage keys, so earlier bests and scores carry over.
+const storeKey = (name, lvl = level) => (lvl === "medium" ? name : `${name}_${lvl}`);
+function loadBest() {
+  try { return Number(localStorage.getItem(storeKey("panelSpinBest"))) || 0; } catch (e) { return 0; }
+}
+let best = loadBest();
+const effects = { shield: 0, shrink: 0, slow: 0, grow: 0 }; // seconds remaining
+let popups = []; // floating labels when a power-up is collected
 let overAt = 0;
 let hitObject = null;
 let debris = [];
@@ -64,13 +104,17 @@ let stars = [];
 let starSpeed = 0; // current base speed of the starfield, px/s
 
 // Leaderboard. status: local | loading | online | saving | offline
-const board = { scores: [], status: "local", mine: -1 };
+const board = { scores: [], status: "local", mine: -1, level };
 // Initials entry after a qualifying score: a real HTML form over the canvas,
 // so phones open their keyboard and the Save button is a proper tap target.
 let entry = false;
 const entryForm = document.getElementById("entry");
 const entryInput = document.getElementById("initials");
 const entryScore = document.getElementById("entryScore");
+const entrySkip = document.getElementById("entrySkip");
+// Difficulty picker (HTML buttons), shown on the title and game-over screens.
+const picker = document.getElementById("picker");
+const levelButtons = [...picker.querySelectorAll("[data-level]")];
 
 const input = { up: false, down: false, left: false, right: false, boost: false, brake: false };
 const drag = { active: false, offX: 0, offY: 0 };
@@ -104,7 +148,8 @@ function resize() {
   canvas.height = H * dpr;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   unit = Math.min(W, H);
-  panel.length = unit * 0.45;
+  panel.baseLength = unit * 0.45;
+  panel.length = panel.baseLength * panel.scale;
   panel.thickness = Math.max(6, unit * 0.022);
   if (first) resetPanelPosition();
   clampPanel();
@@ -124,7 +169,12 @@ const KEYS = {
 document.addEventListener("keydown", e => {
   if (entry) return; // the initials form handles its own typing
   const dir = KEYS[e.key];
-  if (dir) { e.preventDefault(); input[dir] = true; begin(); }
+  if (dir && state !== "playing") {
+    // Menus: left / right choose the difficulty; space, Enter or a tap starts.
+    e.preventDefault();
+    if (dir === "left" || dir === "right") stepLevel(dir === "left" ? -1 : 1);
+  }
+  else if (dir) { e.preventDefault(); input[dir] = true; }
   else if (e.key === " ") {
     // Space starts / restarts the game, and boosts the spin while playing.
     e.preventDefault();
@@ -201,23 +251,51 @@ function start() {
   input.brake = false;
   brakeKey.releasing = false;
   panel.spin = SPIN;
+  panel.scale = 1;
+  panel.length = panel.baseLength;
+  for (const k in effects) effects[k] = 0;
+  popups = [];
   resetPanelPosition();
 }
 
+// ---------- Difficulty picker ----------
+function setLevel(lvl) {
+  if (!LEVELS[lvl]) return;
+  level = lvl;
+  try { localStorage.setItem("panelSpinLevel", lvl); } catch (e) {}
+  best = loadBest();
+  levelButtons.forEach(b => b.setAttribute("aria-checked", String(b.dataset.level === lvl)));
+  board.mine = -1;
+  fetchScores();
+}
+
+function stepLevel(step) {
+  const i = LEVEL_ORDER.indexOf(level);
+  setLevel(LEVEL_ORDER[Math.max(0, Math.min(LEVEL_ORDER.length - 1, i + step))]);
+}
+
+levelButtons.forEach(b => b.addEventListener("click", () => {
+  // Tapping a level picks it and starts (after the short game-over pause).
+  if (b.dataset.level !== level) setLevel(b.dataset.level);
+  b.blur();
+  begin();
+}));
+
 // ---------- Difficulty ----------
 function difficulty() {
-  return elapsed / RAMP_TIME; // 0 at start, 1 at RAMP_TIME, keeps growing
+  return elapsed / (RAMP_TIME * LEVELS[level].ramp); // 0 at start, 1 at RAMP_TIME, keeps growing
 }
 
 function rockSpeed() {
   const d = difficulty();
-  return H * Math.min(SPEED_CEIL, SPEED_START + (SPEED_AT_RAMP - SPEED_START) * d);
+  const m = LEVELS[level].speed;
+  return H * m * Math.min(SPEED_CEIL, SPEED_START + (SPEED_AT_RAMP - SPEED_START) * d);
 }
 
 function spawnInterval() {
   // Spawn *rate* grows linearly, so the gap shrinks smoothly toward the floor.
   const rateGrowth = SPAWN_START / SPAWN_AT_RAMP - 1;
-  return Math.max(SPAWN_FLOOR, SPAWN_START / (1 + rateGrowth * difficulty()));
+  return LEVELS[level].gap * Math.max(SPAWN_FLOOR, SPAWN_START / (1 + rateGrowth * difficulty()));
 }
 
 // ---------- Stars ----------
@@ -267,7 +345,13 @@ function makeRockOutline() {
   return pts;
 }
 
+const DIAMOND = [0, 1, 2, 3].map(i => ({ a: (i * Math.PI) / 2, r: 1 }));
+
 function spawnObject() {
+  const roll = Math.random();
+  const kind = roll < POWER.greenChance ? "green"
+    : roll < POWER.greenChance + POWER.purpleChance ? "purple" : "rock";
+  if (kind !== "rock") return spawnPowerUp(kind);
   const size = unit * ROCK_SIZES[Math.floor(Math.random() * ROCK_SIZES.length)] * (0.9 + Math.random() * 0.2);
   const reach = panel.length / 2 + size;
   // Bigger rocks drift a little slower.
@@ -278,6 +362,7 @@ function spawnObject() {
     ? panel.y + (Math.random() * 2 - 1) * reach
     : size + Math.random() * (H - size * 2);
   objects.push({
+    kind: "rock",
     outline: makeRockOutline(),
     x: W + size * 2,
     y,
@@ -287,6 +372,39 @@ function spawnObject() {
     rot: Math.random() * Math.PI * 2,
     rotSpeed: (Math.random() * 2 - 1) * 1.2,
   });
+}
+
+function spawnPowerUp(kind) {
+  // A spinning diamond, aimed through the panel's height half the time.
+  const size = unit * 0.032;
+  const reach = panel.length / 2 + size;
+  const y = Math.random() < 0.5
+    ? panel.y + (Math.random() * 2 - 1) * reach
+    : size + Math.random() * (H - size * 2);
+  objects.push({
+    kind,
+    outline: DIAMOND,
+    x: W + size * 2,
+    y,
+    vx: -rockSpeed() * (0.85 + Math.random() * 0.3),
+    vy: 0,
+    size,
+    rot: 0,
+    rotSpeed: 2.5,
+  });
+}
+
+function collect(o) {
+  let effect;
+  if (o.kind === "purple") effect = "grow";
+  else {
+    const r = Math.random();
+    effect = r < POWER.shieldShare ? "shield" : r < POWER.shieldShare + (1 - POWER.shieldShare) / 2 ? "shrink" : "slow";
+  }
+  effects[effect] = effect === "shield" ? POWER.shieldDuration : POWER.duration;
+  const info = EFFECTS.find(e => e.key === effect);
+  popups.push({ text: info.label, x: o.x, y: o.y, life: 1.2, color: info.color });
+  burst(o, info.color);
 }
 
 function polygonOf(o) {
@@ -363,7 +481,8 @@ function update(dt) {
     boost = Math.min(1, boost + BOOST_RECHARGE * dt);
     if (boostLocked && boost >= BOOST_UNLOCK) boostLocked = false;
   }
-  const targetSpin = braking ? 0 : boosting ? BOOST_SPIN : SPIN;
+  const slowFactor = effects.slow > 0 ? POWER.slow : 1;
+  const targetSpin = (braking ? 0 : boosting ? BOOST_SPIN : SPIN) * slowFactor;
   panel.spin += (targetSpin - panel.spin) * Math.min(1, (braking ? BRAKE_EASE : SPIN_EASE) * dt);
   if (braking && Math.abs(panel.spin) < 0.02) panel.spin = 0; // come to a dead stop
   panel.angle += panel.spin * dt;
@@ -375,9 +494,20 @@ function update(dt) {
     d.life -= dt;
   }
   debris = debris.filter(d => d.life > 0);
+  for (const p of popups) {
+    p.y -= unit * 0.08 * dt;
+    p.life -= dt;
+  }
+  popups = popups.filter(p => p.life > 0);
   updateStars(dt);
 
   if (state !== "playing") return;
+
+  // Power-up timers, and ease the panel's length toward its current size.
+  for (const k in effects) effects[k] = Math.max(0, effects[k] - dt);
+  const targetScale = (effects.shrink > 0 ? POWER.shrink : 1) * (effects.grow > 0 ? POWER.grow : 1);
+  panel.scale += (targetScale - panel.scale) * Math.min(1, 6 * dt);
+  panel.length = panel.baseLength * panel.scale;
 
   // Move: arrow keys / WASD, normalised so diagonals aren't faster.
   let mx = (input.right ? 1 : 0) - (input.left ? 1 : 0);
@@ -402,15 +532,25 @@ function update(dt) {
     o.x += o.vx * dt;
     o.y += o.vy * dt;
     o.rot += o.rotSpeed * dt;
-    if (hitsPanel(o)) {
+    if (o.dead || !hitsPanel(o)) continue;
+    if (o.kind !== "rock") {
+      collect(o);
+      o.dead = true;
+    } else if (effects.shield > 0) {
+      // Shielded: the rock shatters instead, and counts as dodged.
+      burst(o, COLORS.green);
+      o.dead = true;
+      score++;
+    } else {
       gameOver(o);
       return;
     }
   }
 
-  const before = objects.length;
-  objects = objects.filter(o => o.x > -o.size * 2 && o.y > -H && o.y < H * 2);
-  score += before - objects.length;
+  // Rocks that make it off the left edge score a point; power-ups don't.
+  const gone = o => o.x <= -o.size * 2 || o.y <= -H || o.y >= H * 2;
+  for (const o of objects) if (!o.dead && o.kind === "rock" && gone(o)) score++;
+  objects = objects.filter(o => !o.dead && !gone(o));
 }
 
 function gameOver(o) {
@@ -420,15 +560,15 @@ function gameOver(o) {
   burst(o);
   if (score > best) {
     best = score;
-    try { localStorage.setItem("panelSpinBest", String(best)); } catch (e) {}
+    try { localStorage.setItem(storeKey("panelSpinBest"), String(best)); } catch (e) {}
   }
   board.mine = -1;
   if (qualifies(score)) openEntry();
 }
 
 // ---------- Leaderboard ----------
-function loadLocalScores() {
-  try { return JSON.parse(localStorage.getItem("panelSpinScores")) || []; } catch (e) { return []; }
+function loadLocalScores(lvl = level) {
+  try { return JSON.parse(localStorage.getItem(storeKey("panelSpinScores", lvl))) || []; } catch (e) { return []; }
 }
 
 function cleanScores(list) {
@@ -441,27 +581,35 @@ function cleanScores(list) {
 }
 
 async function fetchScores() {
+  const lvl = level;
+  board.level = lvl;
   if (!SCORES_URL) {
-    board.scores = cleanScores(loadLocalScores());
+    board.scores = cleanScores(loadLocalScores(lvl));
     board.status = "local";
     return;
   }
   board.status = "loading";
+  board.scores = [];
+  let scores, status;
   try {
-    const res = await fetch(SCORES_URL);
+    const res = await fetch(`${SCORES_URL}?difficulty=${lvl}`);
     const data = await res.json();
-    board.scores = cleanScores(data.scores);
-    board.status = "online";
+    scores = cleanScores(data.scores);
+    status = "online";
   } catch (e) {
-    board.scores = cleanScores(loadLocalScores());
-    board.status = "offline";
+    scores = cleanScores(loadLocalScores(lvl));
+    status = "offline";
   }
+  if (lvl !== level) return; // the player switched level while this was loading
+  board.scores = scores;
+  board.status = status;
 }
 
 async function submitScore(initials, value) {
+  const lvl = level;
   // Always keep a copy on this device, so nothing is lost if the sheet is unreachable.
-  const local = cleanScores([...loadLocalScores(), { initials, score: value }]);
-  try { localStorage.setItem("panelSpinScores", JSON.stringify(local)); } catch (e) {}
+  const local = cleanScores([...loadLocalScores(lvl), { initials, score: value }]);
+  try { localStorage.setItem(storeKey("panelSpinScores", lvl), JSON.stringify(local)); } catch (e) {}
 
   if (!SCORES_URL) {
     board.scores = local;
@@ -473,7 +621,7 @@ async function submitScore(initials, value) {
       const res = await fetch(SCORES_URL, {
         method: "POST",
         headers: { "Content-Type": "text/plain;charset=utf-8" },
-        body: JSON.stringify({ initials, score: value }),
+        body: JSON.stringify({ initials, score: value, difficulty: lvl }),
       });
       const data = await res.json();
       if (data.error) throw new Error(data.error);
@@ -500,7 +648,7 @@ function openEntry() {
   let last = "";
   try { last = localStorage.getItem("panelSpinInitials") || ""; } catch (e) {}
   entryInput.value = last;
-  entryScore.textContent = String(score);
+  entryScore.textContent = `${score} · ${LEVELS[level].label}`;
   entryForm.hidden = false;
   // Desktop: ready to type. Phones only open the keyboard from a tap on the field.
   entryInput.focus({ preventScroll: true });
@@ -514,6 +662,18 @@ entryInput.addEventListener("input", () => {
   entryForm.classList.remove("short");
 });
 entryInput.addEventListener("focus", () => entryInput.select());
+entryInput.addEventListener("keydown", e => {
+  if (e.key === "Escape") { e.preventDefault(); closeEntry(); }
+});
+entrySkip.addEventListener("click", () => closeEntry());
+
+function closeEntry() {
+  entryInput.blur(); // closes the phone keyboard
+  entryForm.hidden = true;
+  entryForm.classList.remove("short");
+  entry = false;
+  overAt = performance.now(); // short pause before space/tap can restart
+}
 
 entryForm.addEventListener("submit", e => {
   e.preventDefault();
@@ -527,15 +687,12 @@ entryForm.addEventListener("submit", e => {
     return;
   }
   try { localStorage.setItem("panelSpinInitials", initials); } catch (e) {}
-  entryInput.blur(); // closes the phone keyboard
-  entryForm.hidden = true;
-  entry = false;
-  overAt = performance.now(); // short pause before space/tap can restart
+  closeEntry();
   submitScore(initials, score);
 });
 
 // ---------- Draw ----------
-function burst(o) {
+function burst(o, color = COLORS.line) {
   // Break the rock into short line fragments that fly apart and fade.
   const pts = polygonOf(o);
   pts.forEach((p, i) => {
@@ -551,6 +708,7 @@ function burst(o) {
       vx: Math.cos(ang) * sp + o.vx * 0.2,
       vy: Math.sin(ang) * sp,
       life: 1 + Math.random() * 0.6,
+      color,
     });
   });
   o.hidden = true;
@@ -571,7 +729,16 @@ function drawPanel() {
   ctx.beginPath();
   ctx.rect(-panel.length / 2, -panel.thickness / 2, panel.length, panel.thickness);
   if (state === "over") ctx.setLineDash([6, 6]);
-  stroke();
+  // Green while shielded, blinking in its last second.
+  const shielded = effects.shield > 0 && (effects.shield > 1 || Math.floor(effects.shield * 8) % 2 === 0);
+  stroke(shielded ? COLORS.green : COLORS.line);
+  if (shielded) {
+    ctx.beginPath();
+    const pad = panel.thickness * 0.9;
+    ctx.rect(-panel.length / 2 - pad, -panel.thickness / 2 - pad, panel.length + pad * 2, panel.thickness + pad * 2);
+    ctx.globalAlpha = 0.4;
+    stroke(COLORS.green);
+  }
   ctx.restore();
 
   ctx.beginPath();
@@ -582,12 +749,36 @@ function drawPanel() {
 
 function drawObject(o) {
   if (o.hidden) return;
-  const pts = polygonOf(o);
-  ctx.beginPath();
-  ctx.moveTo(pts[0].x, pts[0].y);
-  for (const p of pts.slice(1)) ctx.lineTo(p.x, p.y);
-  ctx.closePath();
-  stroke();
+  const color = o.kind === "green" ? COLORS.green : o.kind === "purple" ? COLORS.purple : COLORS.line;
+  const outline = pts => {
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x, pts[0].y);
+    for (const p of pts.slice(1)) ctx.lineTo(p.x, p.y);
+    ctx.closePath();
+    stroke(color);
+  };
+  outline(polygonOf(o));
+  // Power-ups get a smaller diamond inside, so they read differently from rocks.
+  if (o.kind !== "rock") outline(polygonOf({ ...o, size: o.size * 0.45 }));
+}
+
+function drawPopups() {
+  for (const p of popups) {
+    ctx.globalAlpha = Math.min(1, p.life);
+    text(p.text, p.x, p.y, Math.max(13, unit * 0.022), p.color);
+  }
+  ctx.globalAlpha = 1;
+}
+
+function drawEffects(pad, s) {
+  // Active power-ups, bottom-right, with seconds left.
+  const fs = Math.max(13, s * 0.55);
+  let y = H - pad;
+  for (const e of EFFECTS) {
+    if (effects[e.key] <= 0) continue;
+    text(`${e.label} ${Math.ceil(effects[e.key])}`, W - pad, y, fs, e.color, "right");
+    y -= fs * 1.5;
+  }
 }
 
 function drawDebris() {
@@ -599,7 +790,7 @@ function drawDebris() {
     ctx.beginPath();
     ctx.moveTo(-d.len / 2, 0);
     ctx.lineTo(d.len / 2, 0);
-    stroke();
+    stroke(d.color);
     ctx.restore();
   }
 }
@@ -635,8 +826,9 @@ function drawHud() {
   const pad = unit * 0.04;
   const s = Math.max(18, unit * 0.035);
   text(String(score), pad, pad, s * 1.4, COLORS.text, "left");
-  text(`BEST ${best}`, W - pad, pad, s * 0.8, COLORS.dim, "right");
+  text(`${LEVELS[level].label}  BEST ${best}`, W - pad, pad, s * 0.8, COLORS.dim, "right");
   drawBoostMeter(pad, s);
+  if (state === "playing") drawEffects(pad, s);
 
   // Messages sit near the top so they don't cover the panel.
   const cx = W / 2, cy = H * 0.18;
@@ -645,6 +837,8 @@ function drawHud() {
     text("DON'T LET THE PANEL TOUCH ANYTHING", cx, cy + s * 1.8, s * 0.6, COLORS.dim);
     text("ARROWS / WASD OR DRAG TO MOVE", cx, cy + s * 2.8, s * 0.6, COLORS.dim);
     text("HOLD SPACE TO SPIN FASTER, SHIFT TO STOP", cx, cy + s * 3.8, s * 0.6, COLORS.dim);
+    drawLegend(cx, cy + s * 4.8, s);
+    placePicker(cy + s * 5.8);
     drawBoard(s);
   } else if (state === "over" && entry) {
     // The initials form (HTML) covers the top; just keep the table visible.
@@ -653,7 +847,37 @@ function drawHud() {
     text("GAME OVER", cx, cy, s * 1.6, COLORS.hit);
     text(`SCORE ${score}   BEST ${best}`, cx, cy + s * 1.8, s * 0.7);
     text("SPACE OR TAP TO PLAY AGAIN", cx, cy + s * 2.8, s * 0.6, COLORS.dim);
+    placePicker(cy + s * 3.8);
     drawBoard(s);
+  }
+  // The picker shows on the title and game-over screens, not in play or name entry.
+  const showPicker = state === "ready" || (state === "over" && !entry);
+  if (picker.hidden === showPicker) picker.hidden = !showPicker;
+}
+
+function drawLegend(cx, y, s) {
+  // "◆ SHRINK / SLOW / SHIELD   ◆ GROW", each part in its colour.
+  const fs = s * 0.6;
+  const parts = [
+    ["\u25C6 SHRINK / SLOW / SHIELD", COLORS.green],
+    ["   ", COLORS.dim],
+    ["\u25C6 GROW", COLORS.purple],
+  ];
+  ctx.font = `${fs}px "SF Mono", Menlo, Consolas, monospace`;
+  const total = parts.reduce((w, [t]) => w + ctx.measureText(t).width, 0);
+  let x = cx - total / 2;
+  for (const [t, c] of parts) {
+    text(t, x, y, fs, c, "left");
+    x += ctx.measureText(t).width;
+  }
+}
+
+let pickerTop = -1;
+function placePicker(y) {
+  const top = Math.round(y);
+  if (top !== pickerTop) {
+    picker.style.top = `${top}px`;
+    pickerTop = top;
   }
 }
 
@@ -662,7 +886,11 @@ function drawBoard(s) {
   // wide screens, below the panel on narrow (phone) screens.
   const narrow = W < 600;
   const x = narrow ? W / 2 : W * 0.75;
-  let y = narrow ? H / 2 + panel.length / 2 + s * 1.5 : H * 0.18 + s * 5.4;
+  // On wide screens, start below the difficulty picker when it's showing.
+  const pickerBottom = picker.hidden ? 0 : picker.offsetTop + picker.offsetHeight;
+  let y = narrow
+    ? H / 2 + panel.baseLength / 2 + s * 1.5
+    : Math.max(H * 0.18 + s * 5.4, pickerBottom + s * 1.2);
   const fs = Math.max(13, s * 0.6), row = fs * 1.6;
   const note = {
     local: "ON THIS DEVICE",
@@ -671,7 +899,7 @@ function drawBoard(s) {
     offline: "OFFLINE - ON THIS DEVICE",
     online: "",
   }[board.status];
-  text("TOP 10", x, y, s * 0.8);
+  text(`TOP 10  ${LEVELS[board.level].label}`, x, y, s * 0.8);
   if (note) text(note, x, y + row, fs * 0.75, COLORS.dim);
   y += row * (note ? 2.2 : 1.6);
   if (!board.scores.length && board.status !== "loading") {
@@ -692,6 +920,7 @@ function draw() {
   objects.forEach(drawObject);
   drawDebris();
   drawPanel();
+  drawPopups();
   drawHud();
 }
 
@@ -704,5 +933,5 @@ function frame(now) {
   draw();
   requestAnimationFrame(frame);
 }
-fetchScores();
+setLevel(level); // marks the saved level and loads its scores
 requestAnimationFrame(frame);
