@@ -33,7 +33,7 @@ Active effects and their seconds remaining show bottom-right.
 
 ## High scores
 
-Each difficulty has its own top 10; the title screen shows all three side by side, and the game-over screen shows the one for the level you played. Scoring a top-10 result asks for three initials in a text box (on phones, tap the box to bring up the keyboard). Enter or Save stores them, Skip or Esc leaves the table alone; your last initials are filled in for next time.
+Each difficulty has its own top 10; the title screen shows all three side by side, and the game-over screen shows the one for the level you played. Scoring a top-10 result asks for three initials in a text box (on phones, tap the box to bring up the keyboard). Enter or Save stores them, Skip or Esc leaves the table alone; your last initials are filled in for next time. If the sheet's script is an older version with one shared list, only Medium uses the sheet and Easy / Hard keep their top 10 on the device until the script is updated.
 
 Scores are shared through a Google Sheet. The game talks to a small Google Apps Script web app attached to the sheet ([`apps-script/Code.gs`](apps-script/Code.gs)). Until that's set up, or if it can't be reached, scores are kept in the player's own browser.
 

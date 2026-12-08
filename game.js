@@ -690,6 +690,13 @@ function cleanScores(list) {
     .slice(0, TOP_N);
 }
 
+// Whether the sheet's script keeps a table per level (it says which level it
+// answered for). An older script returns one shared list with no level: then
+// only Medium uses the sheet, and Easy / Hard keep their scores on this device,
+// so they don't get mixed in. null = not heard back yet.
+let sheetHasLevels = null;
+const usesSheet = lvl => SCORES_URL && (lvl === "medium" || sheetHasLevels === true);
+
 async function loadLevelScores(lvl) {
   // One level's top 10: from the sheet, or this device if there's no sheet / it can't be reached.
   let result;
@@ -699,7 +706,10 @@ async function loadLevelScores(lvl) {
     try {
       const res = await fetch(`${SCORES_URL}?difficulty=${lvl}`);
       const data = await res.json();
-      result = { scores: cleanScores(data.scores), status: "online" };
+      sheetHasLevels = data.difficulty === lvl;
+      result = usesSheet(lvl)
+        ? { scores: cleanScores(data.scores), status: "online" }
+        : { scores: cleanScores(loadLocalScores(lvl)), status: "local" };
     } catch (e) {
       result = { scores: cleanScores(loadLocalScores(lvl)), status: "offline" };
     }
@@ -725,7 +735,7 @@ async function submitScore(initials, value) {
   const local = cleanScores([...loadLocalScores(lvl), { initials, score: value }]);
   try { localStorage.setItem(storeKey("panelSpinScores", lvl), JSON.stringify(local)); } catch (e) {}
 
-  if (!SCORES_URL) {
+  if (!usesSheet(lvl)) {
     board.scores = local;
     board.status = "local";
   } else {
@@ -751,8 +761,10 @@ async function submitScore(initials, value) {
 }
 
 function qualifies(value) {
-  if (value <= 0 || board.status === "loading") return false;
-  const s = board.scores;
+  if (value <= 0) return false;
+  // Still loading: judge by what we had before, or offer it if we've nothing yet.
+  const s = board.status === "loading" ? titleBoards[level]?.scores : board.scores;
+  if (!s) return true;
   return s.length < TOP_N || value > s[s.length - 1].score;
 }
 
