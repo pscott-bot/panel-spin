@@ -14,3 +14,62 @@ canvas {
   width: 100vw;
   height: 100vh;
 }
+
+/* Initials form: sits over the canvas, styled like the game's vector text. */
+#entry {
+  position: fixed;
+  top: max(10vh, 24px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(320px, calc(100vw - 32px));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 20px 16px 22px;
+  background: rgba(0, 0, 0, 0.85);
+  border: 1.6px solid #fff;
+  color: #fff;
+  font-family: "SF Mono", Menlo, Consolas, monospace;
+  text-align: center;
+  user-select: text;
+  -webkit-user-select: text;
+}
+#entry[hidden] { display: none; }
+#entry p { margin: 0; }
+.entry-title { font-size: 24px; }
+.entry-score, #entry label, .entry-hint { font-size: 13px; color: #888; letter-spacing: 0.05em; }
+
+#initials {
+  width: 5.2em;
+  font: 40px "SF Mono", Menlo, Consolas, monospace; /* 16px+ stops iOS zooming in */
+  letter-spacing: 0.35em;
+  padding: 4px 0 4px 0.35em;
+  text-align: center;
+  text-transform: uppercase;
+  color: #fff;
+  background: transparent;
+  border: 0;
+  border-bottom: 1.6px solid #fff;
+  border-radius: 0;
+  caret-color: #fff;
+  outline: none;
+}
+#initials::placeholder { color: #444; }
+#initials:focus { border-bottom-color: #fff; box-shadow: 0 1.6px 0 #fff; }
+
+.entry-hint { visibility: hidden; }
+#entry.short .entry-hint { visibility: visible; color: #fff; }
+
+#entry button {
+  min-width: 140px;
+  min-height: 48px;
+  font: 18px "SF Mono", Menlo, Consolas, monospace;
+  letter-spacing: 0.1em;
+  color: #000;
+  background: #fff;
+  border: 0;
+  border-radius: 0;
+  cursor: pointer;
+}
+#entry button:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }

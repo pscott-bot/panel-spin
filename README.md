@@ -23,7 +23,7 @@ The spin meter drains while boosting or stopping and recharges otherwise. If it 
 
 ## High scores
 
-Scoring a top-10 result asks for three initials (type them, use the arrow keys, or tap the arrows on screen; Enter or OK saves).
+Scoring a top-10 result asks for three initials in a text box (on phones, tap the box to bring up the keyboard). Enter or Save stores them; your last initials are filled in for next time.
 
 Scores are shared through a Google Sheet. The game talks to a small Google Apps Script web app attached to the sheet ([`apps-script/Code.gs`](apps-script/Code.gs)). Until that's set up, or if it can't be reached, scores are kept in the player's own browser.
 

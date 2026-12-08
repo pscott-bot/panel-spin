@@ -65,9 +65,12 @@ let starSpeed = 0; // current base speed of the starfield, px/s
 
 // Leaderboard. status: local | loading | online | saving | offline
 const board = { scores: [], status: "local", mine: -1 };
-// Initials entry after a qualifying score: { letters: ["A","B","C"], slot: 0 }
-let entry = null;
-let entryBoxes = []; // tap targets drawn on the entry screen
+// Initials entry after a qualifying score: a real HTML form over the canvas,
+// so phones open their keyboard and the Save button is a proper tap target.
+let entry = false;
+const entryForm = document.getElementById("entry");
+const entryInput = document.getElementById("initials");
+const entryScore = document.getElementById("entryScore");
 
 const input = { up: false, down: false, left: false, right: false, boost: false, brake: false };
 const drag = { active: false, offX: 0, offY: 0 };
@@ -119,7 +122,7 @@ const KEYS = {
 };
 
 document.addEventListener("keydown", e => {
-  if (entry) { entryKey(e); return; }
+  if (entry) return; // the initials form handles its own typing
   const dir = KEYS[e.key];
   if (dir) { e.preventDefault(); input[dir] = true; begin(); }
   else if (e.key === " ") {
@@ -157,7 +160,7 @@ document.addEventListener("keyup", e => {
 
 // Touch / mouse: drag anywhere to move the panel (it keeps its offset from your finger).
 canvas.addEventListener("pointerdown", e => {
-  if (entry) { entryTap(e.clientX, e.clientY); return; }
+  if (entry) return;
   begin();
   drag.active = true;
   drag.offX = panel.x - e.clientX;
@@ -420,11 +423,7 @@ function gameOver(o) {
     try { localStorage.setItem("panelSpinBest", String(best)); } catch (e) {}
   }
   board.mine = -1;
-  if (qualifies(score)) {
-    let last = "AAA";
-    try { last = localStorage.getItem("panelSpinInitials") || "AAA"; } catch (e) {}
-    entry = { letters: last.split(""), slot: 0 };
-  }
+  if (qualifies(score)) openEntry();
 }
 
 // ---------- Leaderboard ----------
@@ -495,50 +494,45 @@ function qualifies(value) {
 }
 
 // ---------- Initials entry ----------
-const ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
-
-function cycleLetter(i, step) {
-  const idx = ALPHABET.indexOf(entry.letters[i]);
-  entry.letters[i] = ALPHABET[(idx + step + 26) % 26];
+function openEntry() {
+  entry = true;
+  releaseInput();
+  let last = "";
+  try { last = localStorage.getItem("panelSpinInitials") || ""; } catch (e) {}
+  entryInput.value = last;
+  entryScore.textContent = String(score);
+  entryForm.hidden = false;
+  // Desktop: ready to type. Phones only open the keyboard from a tap on the field.
+  entryInput.focus({ preventScroll: true });
+  entryInput.select();
 }
 
-function entryKey(e) {
-  if (/^[a-zA-Z]$/.test(e.key)) {
-    entry.letters[entry.slot] = e.key.toUpperCase();
-    entry.slot = Math.min(2, entry.slot + 1);
-  } else if (e.key === "Backspace" || e.key === "ArrowLeft") {
-    entry.slot = Math.max(0, entry.slot - 1);
-  } else if (e.key === "ArrowRight") {
-    entry.slot = Math.min(2, entry.slot + 1);
-  } else if (e.key === "ArrowUp") {
-    cycleLetter(entry.slot, 1);
-  } else if (e.key === "ArrowDown") {
-    cycleLetter(entry.slot, -1);
-  } else if (e.key === "Enter") {
-    submitEntry();
-  } else {
+entryInput.addEventListener("input", () => {
+  // Letters only, upper case, at most 3.
+  const v = entryInput.value.toUpperCase().replace(/[^A-Z]/g, "").slice(0, 3);
+  if (v !== entryInput.value) entryInput.value = v;
+  entryForm.classList.remove("short");
+});
+entryInput.addEventListener("focus", () => entryInput.select());
+
+entryForm.addEventListener("submit", e => {
+  e.preventDefault();
+  const initials = entryInput.value;
+  if (!/^[A-Z]{3}$/.test(initials)) {
+    entryForm.classList.add("short"); // shows the "3 letters" hint
+    // Back to the field with the cursor at the end, so typing adds to what's there.
+    entryInput.focus();
+    const n = entryInput.value.length;
+    entryInput.setSelectionRange(n, n);
     return;
   }
-  e.preventDefault();
-}
-
-function entryTap(x, y) {
-  const hit = entryBoxes.find(b => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h);
-  if (!hit) return;
-  if (hit.action === "ok") submitEntry();
-  else {
-    entry.slot = hit.slot;
-    cycleLetter(hit.slot, hit.action === "up" ? 1 : -1);
-  }
-}
-
-function submitEntry() {
-  const initials = entry.letters.join("");
   try { localStorage.setItem("panelSpinInitials", initials); } catch (e) {}
-  entry = null;
+  entryInput.blur(); // closes the phone keyboard
+  entryForm.hidden = true;
+  entry = false;
   overAt = performance.now(); // short pause before space/tap can restart
   submitScore(initials, score);
-}
+});
 
 // ---------- Draw ----------
 function burst(o) {
@@ -639,7 +633,7 @@ function drawBoostMeter(pad, s) {
 
 function drawHud() {
   const pad = unit * 0.04;
-  const s = Math.max(14, unit * 0.035);
+  const s = Math.max(18, unit * 0.035);
   text(String(score), pad, pad, s * 1.4, COLORS.text, "left");
   text(`BEST ${best}`, W - pad, pad, s * 0.8, COLORS.dim, "right");
   drawBoostMeter(pad, s);
@@ -653,7 +647,8 @@ function drawHud() {
     text("HOLD SPACE TO SPIN FASTER, SHIFT TO STOP", cx, cy + s * 3.8, s * 0.6, COLORS.dim);
     drawBoard(s);
   } else if (state === "over" && entry) {
-    drawEntry(cx, cy, s);
+    // The initials form (HTML) covers the top; just keep the table visible.
+    drawBoard(s);
   } else if (state === "over") {
     text("GAME OVER", cx, cy, s * 1.6, COLORS.hit);
     text(`SCORE ${score}   BEST ${best}`, cx, cy + s * 1.8, s * 0.7);
@@ -662,48 +657,13 @@ function drawHud() {
   }
 }
 
-function drawEntry(cx, cy, s) {
-  text("NEW HIGH SCORE", cx, cy, s * 1.3);
-  text(`SCORE ${score}   ENTER YOUR INITIALS`, cx, cy + s * 1.5, s * 0.6, COLORS.dim);
-
-  // Three big letters; the current slot is underlined. Tap above/below a letter to change it.
-  const size = s * 2;
-  const gap = size * 0.95;
-  const ly = cy + s * 3.6;
-  entryBoxes = [];
-  entry.letters.forEach((ch, i) => {
-    const x = cx + (i - 1) * gap;
-    text(ch, x, ly, size);
-    if (i === entry.slot && Math.floor(performance.now() / 400) % 2 === 0) {
-      ctx.beginPath();
-      ctx.moveTo(x - size * 0.32, ly + size * 0.6);
-      ctx.lineTo(x + size * 0.32, ly + size * 0.6);
-      stroke();
-    }
-    // Small arrows above and below each letter.
-    text("\u25B2", x, ly - size * 0.85, s * 0.45, COLORS.dim);
-    text("\u25BC", x, ly + size * 0.95, s * 0.45, COLORS.dim);
-    const bw = gap * 0.9;
-    entryBoxes.push({ x: x - bw / 2, y: ly - size * 1.2, w: bw, h: size * 1.2, slot: i, action: "up" });
-    entryBoxes.push({ x: x - bw / 2, y: ly, w: bw, h: size * 1.3, slot: i, action: "down" });
-  });
-
-  // OK button.
-  const by = ly + size * 1.6, bw = s * 3.2, bh = s * 1.3;
-  ctx.beginPath();
-  ctx.rect(cx - bw / 2, by, bw, bh);
-  stroke();
-  text("OK", cx, by + bh / 2, s * 0.7);
-  entryBoxes.push({ x: cx - bw / 2, y: by, w: bw, h: bh, action: "ok" });
-
-  text("TYPE OR USE ARROWS, ENTER TO SAVE", cx, by + bh + s * 1.1, s * 0.5, COLORS.dim);
-}
-
 function drawBoard(s) {
-  // Top-10 table, right of centre so it stays clear of the panel's starting spot.
-  const x = W * 0.75;
-  let y = H * 0.18 + s * 5.4;
-  const fs = s * 0.6, row = fs * 1.6;
+  // Top-10 table, kept clear of the panel's starting spot: right of centre on
+  // wide screens, below the panel on narrow (phone) screens.
+  const narrow = W < 600;
+  const x = narrow ? W / 2 : W * 0.75;
+  let y = narrow ? H / 2 + panel.length / 2 + s * 1.5 : H * 0.18 + s * 5.4;
+  const fs = Math.max(13, s * 0.6), row = fs * 1.6;
   const note = {
     local: "ON THIS DEVICE",
     loading: "LOADING...",
