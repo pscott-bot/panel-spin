@@ -117,6 +117,12 @@ let starSpeed = 0; // current base speed of the starfield, px/s
 
 // Leaderboard. status: local | loading | online | saving | offline
 const board = { scores: [], status: "local", mine: -1, level };
+// All three levels' tables, for the title screen.
+const titleBoards = {
+  easy: { scores: [], status: "loading" },
+  medium: { scores: [], status: "loading" },
+  hard: { scores: [], status: "loading" },
+};
 // Initials entry after a qualifying score: a real HTML form over the canvas,
 // so phones open their keyboard and the Save button is a proper tap target.
 let entry = false;
@@ -629,26 +635,30 @@ function cleanScores(list) {
     .slice(0, TOP_N);
 }
 
+async function loadLevelScores(lvl) {
+  // One level's top 10: from the sheet, or this device if there's no sheet / it can't be reached.
+  let result;
+  if (!SCORES_URL) {
+    result = { scores: cleanScores(loadLocalScores(lvl)), status: "local" };
+  } else {
+    try {
+      const res = await fetch(`${SCORES_URL}?difficulty=${lvl}`);
+      const data = await res.json();
+      result = { scores: cleanScores(data.scores), status: "online" };
+    } catch (e) {
+      result = { scores: cleanScores(loadLocalScores(lvl)), status: "offline" };
+    }
+  }
+  titleBoards[lvl] = result;
+  return result;
+}
+
 async function fetchScores() {
   const lvl = level;
   board.level = lvl;
-  if (!SCORES_URL) {
-    board.scores = cleanScores(loadLocalScores(lvl));
-    board.status = "local";
-    return;
-  }
-  board.status = "loading";
+  board.status = SCORES_URL ? "loading" : "local";
   board.scores = [];
-  let scores, status;
-  try {
-    const res = await fetch(`${SCORES_URL}?difficulty=${lvl}`);
-    const data = await res.json();
-    scores = cleanScores(data.scores);
-    status = "online";
-  } catch (e) {
-    scores = cleanScores(loadLocalScores(lvl));
-    status = "offline";
-  }
+  const { scores, status } = await loadLevelScores(lvl);
   if (lvl !== level) return; // the player switched level while this was loading
   board.scores = scores;
   board.status = status;
@@ -682,6 +692,7 @@ async function submitScore(initials, value) {
     }
   }
   board.mine = board.scores.findIndex(r => r.initials === initials && r.score === value);
+  titleBoards[lvl] = { scores: board.scores, status: board.status };
 }
 
 function qualifies(value) {
@@ -896,7 +907,7 @@ function drawHud() {
     text("HOLD SPACE TO SPIN FASTER, SHIFT TO STOP", cx, cy + s * 3.8, s * 0.6, COLORS.dim);
     drawLegend(cx, cy + s * 4.8, s);
     placePicker(cy + s * 5.8);
-    drawBoard(s);
+    drawTitleBoards(s);
   } else if (state === "over" && entry) {
     // The initials form (HTML) covers the top; just keep the table visible.
     drawBoard(s);
@@ -936,6 +947,48 @@ function placePicker(y) {
     picker.style.top = `${top}px`;
     pickerTop = top;
   }
+}
+
+function drawTitleBoards(s) {
+  // Title screen: Easy, Medium and Hard top 10s side by side under the level picker,
+  // on a dark backing so the spinning panel behind doesn't get in the way.
+  const fs = Math.max(12, s * 0.55), row = fs * 1.55;
+  const pickerBottom = picker.hidden ? H * 0.45 : picker.offsetTop + picker.offsetHeight;
+  const top = pickerBottom + s * 0.9;
+  const colW = Math.min((W - 24) / 3, fs * 11);
+  const left = W / 2 - (colW * 3) / 2;
+  const height = row * (TOP_N + 2.4);
+
+  ctx.fillStyle = "rgba(0, 0, 0, 0.82)";
+  ctx.fillRect(left - 8, top - row * 0.8, colW * 3 + 16, height + row * 0.6);
+
+  text("TOP 10", W / 2, top, fs * 1.1);
+  LEVEL_ORDER.forEach((lvl, i) => {
+    const x0 = left + i * colW;
+    const current = lvl === level;
+    const color = current ? COLORS.text : COLORS.dim;
+    const b = titleBoards[lvl];
+    let y = top + row * 1.4;
+    text(LEVELS[lvl].label, x0 + colW / 2, y, fs, color);
+    if (current) {
+      // Underline the level that's selected in the picker.
+      ctx.beginPath();
+      ctx.moveTo(x0 + colW * 0.25, y + fs * 0.75);
+      ctx.lineTo(x0 + colW * 0.75, y + fs * 0.75);
+      stroke(COLORS.text);
+    }
+    y += row * 1.2;
+    if (b.status === "loading") { text("LOADING...", x0 + colW / 2, y, fs * 0.85, COLORS.dim); return; }
+    if (!b.scores.length) { text("NO SCORES", x0 + colW / 2, y, fs * 0.85, COLORS.dim); return; }
+    b.scores.forEach((r, k) => {
+      const yy = y + k * row;
+      text(`${k + 1}.`, x0 + colW * 0.24, yy, fs, color, "right");
+      text(r.initials, x0 + colW * 0.3, yy, fs, color, "left");
+      text(String(r.score), x0 + colW * 0.9, yy, fs, color, "right");
+    });
+  });
+  const offline = LEVEL_ORDER.some(l => titleBoards[l].status === "offline");
+  if (offline) text("OFFLINE - SHOWING THIS DEVICE", W / 2, top + height - row * 0.2, fs * 0.75, COLORS.dim);
 }
 
 function drawBoard(s) {
@@ -991,4 +1044,5 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 setLevel(level); // marks the saved level and loads its scores
+LEVEL_ORDER.filter(l => l !== level).forEach(loadLevelScores); // the other two, for the title screen
 requestAnimationFrame(frame);
