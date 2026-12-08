@@ -26,7 +26,7 @@ The spin meter drains while boosting or stopping, and only refills as rocks leav
 
 | Colour | Effect |
 |---|---|
-| Green | Shrinks the panel or slows its spin for 10 seconds. About 1 in 10 is a 10-second shield instead: rocks that hit the panel shatter (and score) rather than ending the game. |
+| Green | Shrinks the panel or slows its spin for 10 seconds. About 1 in 10 is a 10-second shield instead: rocks that hit the panel shatter (and score) rather than ending the game. Greens stack: each extra shrink or slow goes further (shrink 60% → 45% → 34% → 25% floor; slow 40% → 24% → 14% → 10% floor) and restarts the 10 seconds, and each extra shield adds 10 seconds (up to 30). Greens are commonest on Easy (13% of objects), then Medium (8%), then Hard (4%). |
 | Purple | Makes the panel 25% longer for 10 seconds. |
 
 Active effects and their seconds remaining show bottom-right.

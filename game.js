@@ -51,26 +51,34 @@ const TOP_N = 10;
 // speed: rock speed multiplier. gap: time-between-rocks multiplier.
 // ramp: how long the game takes to get harder (bigger = slower build-up).
 // panel: panel length multiplier (a shorter panel is easier to keep clear).
+// green: chance each spawned object is a green (helpful) pick-up.
 const LEVELS = {
-  easy: { label: "EASY", speed: 0.75, gap: 1.35, ramp: 1.5, panel: 0.7 },
-  medium: { label: "MEDIUM", speed: 1, gap: 1, ramp: 1, panel: 0.85 },
-  hard: { label: "HARD", speed: 1.25, gap: 0.75, ramp: 0.7, panel: 1 },
+  easy: { label: "EASY", speed: 0.75, gap: 1.35, ramp: 1.5, panel: 0.7, green: 0.13 },
+  medium: { label: "MEDIUM", speed: 1, gap: 1, ramp: 1, panel: 0.85, green: 0.08 },
+  hard: { label: "HARD", speed: 1.25, gap: 0.75, ramp: 0.7, panel: 1, green: 0.04 },
 };
 const PANEL_LENGTH = 0.45; // full-size panel, as a fraction of the screen's shorter side
 const LEVEL_ORDER = ["easy", "medium", "hard"];
 
 // ---------- Power-ups ----------
 // Green: shrink the panel or slow the spin; rarely a shield that smashes rocks.
-// Purple: makes the panel longer (bad).
+// Greens stack: each extra shrink or slow goes further (down to a floor) and
+// restarts the 10s timer; each extra shield adds 10s. All stacks end together
+// when the timer runs out. How often greens appear depends on the level.
+// Purple: makes the panel longer (bad); doesn't stack.
 const POWER = {
-  greenChance: 0.07,   // chance each spawned object is green
-  purpleChance: 0.05,  // ...or purple
+  purpleChance: 0.05,  // chance each spawned object is purple
   shieldShare: 0.1,    // share of greens that are a shield
-  duration: 10,        // seconds for shrink / slow / grow
-  shieldDuration: 10,  // seconds of shield
-  shrink: 0.6,         // panel length while shrunk
+  duration: 10,        // seconds for shrink / slow / grow (restarts on each pick-up)
+  shieldDuration: 10,  // seconds of shield added per pick-up
+  shieldMax: 30,       // most shield time you can bank
+  shrink: 0.6,         // panel length with one shrink...
+  shrinkStack: 0.75,   // ...times this for each extra one
+  shrinkMin: 0.25,     // never shorter than this
+  slow: 0.4,           // spin multiplier with one slow...
+  slowStack: 0.6,      // ...times this for each extra one
+  slowMin: 0.1,        // never slower than this
   grow: 1.25,          // panel length while grown
-  slow: 0.4,           // spin multiplier while slowed
 };
 const EFFECTS = [
   { key: "shield", label: "SHIELD", color: COLORS.green },
@@ -99,6 +107,7 @@ function loadBest() {
 }
 let best = loadBest();
 const effects = { shield: 0, shrink: 0, slow: 0, grow: 0 }; // seconds remaining
+const stacks = { shrink: 0, slow: 0 }; // how many greens of each kind are active
 let popups = []; // floating labels when a power-up is collected
 let overAt = 0;
 let hitObject = null;
@@ -261,6 +270,7 @@ function start() {
   panel.scale = 1;
   panel.length = panel.baseLength;
   for (const k in effects) effects[k] = 0;
+  for (const k in stacks) stacks[k] = 0;
   popups = [];
   resetPanelPosition();
 }
@@ -358,8 +368,9 @@ const DIAMOND = [0, 1, 2, 3].map(i => ({ a: (i * Math.PI) / 2, r: 1 }));
 
 function spawnObject() {
   const roll = Math.random();
-  const kind = roll < POWER.greenChance ? "green"
-    : roll < POWER.greenChance + POWER.purpleChance ? "purple" : "rock";
+  const green = LEVELS[level].green;
+  const kind = roll < green ? "green"
+    : roll < green + POWER.purpleChance ? "purple" : "rock";
   if (kind !== "rock") return spawnPowerUp(kind);
   const size = unit * ROCK_SIZES[Math.floor(Math.random() * ROCK_SIZES.length)] * (0.9 + Math.random() * 0.2);
   const reach = panel.length / 2 + size;
@@ -410,10 +421,30 @@ function collect(o) {
     const r = Math.random();
     effect = r < POWER.shieldShare ? "shield" : r < POWER.shieldShare + (1 - POWER.shieldShare) / 2 ? "shrink" : "slow";
   }
-  effects[effect] = effect === "shield" ? POWER.shieldDuration : POWER.duration;
+  if (effect === "shield") {
+    effects.shield = Math.min(POWER.shieldMax, effects.shield + POWER.shieldDuration);
+  } else {
+    if (effect in stacks) stacks[effect]++;
+    effects[effect] = POWER.duration;
+  }
   const info = EFFECTS.find(e => e.key === effect);
-  popups.push({ text: info.label, x: o.x, y: o.y, life: 1.2, color: info.color });
+  popups.push({ text: effectLabel(info), x: o.x, y: o.y, life: 1.2, color: info.color });
   burst(o, info.color);
+}
+
+function effectLabel(e) {
+  const n = stacks[e.key] || 0;
+  return n > 1 ? `${e.label} x${n}` : e.label;
+}
+
+function shrinkFactor() {
+  if (effects.shrink <= 0) return 1;
+  return Math.max(POWER.shrinkMin, POWER.shrink * POWER.shrinkStack ** (stacks.shrink - 1));
+}
+
+function slowFactor() {
+  if (effects.slow <= 0) return 1;
+  return Math.max(POWER.slowMin, POWER.slow * POWER.slowStack ** (stacks.slow - 1));
 }
 
 function polygonOf(o) {
@@ -487,8 +518,7 @@ function update(dt) {
       input.brake = false;
     }
   }
-  const slowFactor = effects.slow > 0 ? POWER.slow : 1;
-  const targetSpin = (braking ? 0 : boosting ? BOOST_SPIN : SPIN) * slowFactor;
+  const targetSpin = (braking ? 0 : boosting ? BOOST_SPIN : SPIN) * slowFactor();
   panel.spin += (targetSpin - panel.spin) * Math.min(1, (braking ? BRAKE_EASE : SPIN_EASE) * dt);
   if (braking && Math.abs(panel.spin) < 0.02) panel.spin = 0; // come to a dead stop
   panel.angle += panel.spin * dt;
@@ -512,7 +542,8 @@ function update(dt) {
 
   // Power-up timers, and ease the panel's length toward its current size.
   for (const k in effects) effects[k] = Math.max(0, effects[k] - dt);
-  const targetScale = (effects.shrink > 0 ? POWER.shrink : 1) * (effects.grow > 0 ? POWER.grow : 1);
+  for (const k in stacks) if (effects[k] <= 0) stacks[k] = 0; // timer ran out: stack ends
+  const targetScale = shrinkFactor() * (effects.grow > 0 ? POWER.grow : 1);
   panel.scale += (targetScale - panel.scale) * Math.min(1, 6 * dt);
   panel.length = panel.baseLength * panel.scale;
 
@@ -794,7 +825,7 @@ function drawEffects(pad, s) {
   let y = H - pad;
   for (const e of EFFECTS) {
     if (effects[e.key] <= 0) continue;
-    text(`${e.label} ${Math.ceil(effects[e.key])}`, W - pad, y, fs, e.color, "right");
+    text(`${effectLabel(e)} ${Math.ceil(effects[e.key])}`, W - pad, y, fs, e.color, "right");
     y -= fs * 1.5;
   }
 }
