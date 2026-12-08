@@ -585,6 +585,7 @@ function update(dt) {
       burst(o, COLORS.green);
       o.dead = true;
       score++;
+      plusOne(o.x, o.y - o.size * 1.5, COLORS.green); // just above, clear of the panel
     } else {
       gameOver(o);
       return;
@@ -598,6 +599,8 @@ function update(dt) {
     if (o.dead || o.kind !== "rock" || !gone(o)) continue;
     score++;
     refillMeter();
+    // Show it just inside the left edge, at the height the rock left.
+    plusOne(unit * 0.04, Math.max(unit * 0.08, Math.min(H - unit * 0.12, o.y)), COLORS.line);
   }
   objects = objects.filter(o => !o.dead && !gone(o));
 }
@@ -820,6 +823,10 @@ function drawObject(o) {
   outline(polygonOf(o));
   // Power-ups get a smaller diamond inside, so they read differently from rocks.
   if (o.kind !== "rock") outline(polygonOf({ ...o, size: o.size * 0.45 }));
+}
+
+function plusOne(x, y, color) {
+  popups.push({ text: "+1", x, y, life: 0.9, color });
 }
 
 function drawPopups() {
