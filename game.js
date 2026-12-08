@@ -51,12 +51,13 @@ const TOP_N = 10;
 // speed: rock speed multiplier. gap: time-between-rocks multiplier.
 // ramp: how long the game takes to get harder (bigger = slower build-up).
 // panel: panel length multiplier (a shorter panel is easier to keep clear).
-// green: chance each spawned object is a green (helpful) pick-up.
+// green: chance each spawned object is a green shrink / slow pick-up.
+// shield: chance each spawned object is a shield (green ring).
 // bounce: rocks bounce off each other when they collide.
 const LEVELS = {
-  easy: { label: "EASY", speed: 0.75, gap: 1.35, ramp: 1.5, panel: 0.7, green: 0.13 },
-  medium: { label: "MEDIUM", speed: 1, gap: 1, ramp: 1, panel: 0.85, green: 0.08 },
-  hard: { label: "HARD", speed: 1.25, gap: 0.75, ramp: 0.7, panel: 1, green: 0.04, bounce: true },
+  easy: { label: "EASY", speed: 0.75, gap: 1.35, ramp: 1.5, panel: 0.7, green: 0.13, shield: 0.03 },
+  medium: { label: "MEDIUM", speed: 1, gap: 1, ramp: 1, panel: 0.85, green: 0.08, shield: 0.02 },
+  hard: { label: "HARD", speed: 1.25, gap: 0.75, ramp: 0.7, panel: 1, green: 0.04, shield: 0.012, bounce: true },
 };
 const PANEL_LENGTH = 0.45; // full-size panel, as a fraction of the screen's shorter side
 const LEVEL_ORDER = ["easy", "medium", "hard"];
@@ -70,7 +71,6 @@ const LEVEL_ORDER = ["easy", "medium", "hard"];
 // every rock on screen for a while (about 50/50).
 const POWER = {
   purpleChance: 0.05,  // chance each spawned object is purple
-  shieldShare: 0.1,    // share of greens that are a shield
   duration: 10,        // seconds for shrink / slow / grow (restarts on each pick-up)
   shieldDuration: 10,  // seconds of shield added per pick-up
   shieldMax: 30,       // most shield time you can bank
@@ -377,12 +377,15 @@ function makeRockOutline() {
 }
 
 const DIAMOND = [0, 1, 2, 3].map(i => ({ a: (i * Math.PI) / 2, r: 1 }));
+// Shields are an octagon (near-round), so they stand out from the green diamonds.
+const OCTAGON = [0, 1, 2, 3, 4, 5, 6, 7].map(i => ({ a: (i * Math.PI) / 4, r: 1 }));
 
 function spawnObject() {
   const roll = Math.random();
-  const green = LEVELS[level].green;
-  const kind = roll < green ? "green"
-    : roll < green + POWER.purpleChance ? "purple" : "rock";
+  const { green, shield } = LEVELS[level];
+  if (roll < shield) return spawnPowerUp("green", "shield");
+  const kind = roll < shield + green ? "green"
+    : roll < shield + green + POWER.purpleChance ? "purple" : "rock";
   if (kind !== "rock") return spawnPowerUp(kind);
   const size = unit * ROCK_SIZES[Math.floor(Math.random() * ROCK_SIZES.length)] * (0.9 + Math.random() * 0.2);
   const reach = panel.length / 2 + size;
@@ -406,16 +409,17 @@ function spawnObject() {
   });
 }
 
-function spawnPowerUp(kind) {
-  // A spinning diamond, aimed through the panel's height half the time.
-  const size = unit * 0.032;
+function spawnPowerUp(kind, effect) {
+  // A spinning diamond (an octagon for shields), aimed through the panel's height half the time.
+  const size = unit * (effect === "shield" ? 0.036 : 0.032);
   const reach = panel.length / 2 + size;
   const y = Math.random() < 0.5
     ? panel.y + (Math.random() * 2 - 1) * reach
     : size + Math.random() * (H - size * 2);
   objects.push({
     kind,
-    outline: DIAMOND,
+    effect,
+    outline: effect === "shield" ? OCTAGON : DIAMOND,
     x: W + size * 2,
     y,
     vx: -rockSpeed() * (0.85 + Math.random() * 0.3),
@@ -428,11 +432,9 @@ function spawnPowerUp(kind) {
 
 function collect(o) {
   let effect;
-  if (o.kind === "purple") effect = Math.random() < 0.5 ? "grow" : "rush";
-  else {
-    const r = Math.random();
-    effect = r < POWER.shieldShare ? "shield" : r < POWER.shieldShare + (1 - POWER.shieldShare) / 2 ? "shrink" : "slow";
-  }
+  if (o.effect) effect = o.effect;
+  else if (o.kind === "purple") effect = Math.random() < 0.5 ? "grow" : "rush";
+  else effect = Math.random() < 0.5 ? "shrink" : "slow";
   if (effect === "shield") {
     effects.shield = Math.min(POWER.shieldMax, effects.shield + POWER.shieldDuration);
   } else {
@@ -995,10 +997,10 @@ function drawHud() {
 }
 
 function drawLegend(cx, y, s) {
-  // "◆ SHRINK / SLOW / SHIELD   ◆ GROW / FAST ROCKS", each part in its colour.
+  // "◆ SHRINK / SLOW   ○ SHIELD   ◆ GROW / FAST ROCKS", each part in its colour.
   const fs = s * 0.6;
   const parts = [
-    ["\u25C6 SHRINK / SLOW / SHIELD", COLORS.green],
+    ["\u25C6 SHRINK / SLOW   \u25CB SHIELD", COLORS.green],
     ["   ", COLORS.dim],
     ["\u25C6 GROW / FAST ROCKS", COLORS.purple],
   ];
