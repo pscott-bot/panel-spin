@@ -986,13 +986,15 @@ function drawTitleBoards(s) {
     }
     y += row * 1.2;
     if (b.status === "loading") { text("LOADING...", x0 + colW / 2, y, fs * 0.85, COLORS.dim); return; }
-    if (!b.scores.length) { text("NO SCORES", x0 + colW / 2, y, fs * 0.85, COLORS.dim); return; }
-    b.scores.forEach((r, k) => {
+    // Always ten numbered slots; ones nobody has filled yet stay blank.
+    for (let k = 0; k < TOP_N; k++) {
       const yy = y + k * row;
+      const r = b.scores[k];
       text(`${k + 1}.`, x0 + colW * 0.24, yy, fs, color, "right");
+      if (!r) continue;
       text(r.initials, x0 + colW * 0.3, yy, fs, color, "left");
       text(String(r.score), x0 + colW * 0.9, yy, fs, color, "right");
-    });
+    }
   });
   const offline = LEVEL_ORDER.some(l => titleBoards[l].status === "offline");
   if (offline) text("OFFLINE - SHOWING THIS DEVICE", W / 2, top + height - row * 0.2, fs * 0.75, COLORS.dim);
@@ -1019,15 +1021,17 @@ function drawBoard(s) {
   text(`TOP 10  ${LEVELS[board.level].label}`, x, y, s * 0.8);
   if (note) text(note, x, y + row, fs * 0.75, COLORS.dim);
   y += row * (note ? 2.2 : 1.6);
-  if (!board.scores.length && board.status !== "loading") {
-    text("NO SCORES YET", x, y, fs, COLORS.dim);
-    return;
-  }
-  board.scores.forEach((r, i) => {
+  if (board.status === "loading") return;
+  // Always ten numbered slots; ones nobody has filled yet stay blank
+  // (padded to the same width so the numbers line up).
+  for (let i = 0; i < TOP_N; i++) {
+    const r = board.scores[i];
     const mine = i === board.mine;
-    const line = `${String(i + 1).padStart(2, " ")}. ${r.initials}  ${String(r.score).padStart(5, " ")}`;
+    const line = r
+      ? `${String(i + 1).padStart(2, " ")}. ${r.initials}  ${String(r.score).padStart(5, " ")}`
+      : `${String(i + 1).padStart(2, " ")}.           `;
     text(mine ? `> ${line} <` : line, x, y + i * row, fs, mine ? COLORS.text : COLORS.dim);
-  });
+  }
 }
 
 function draw() {
