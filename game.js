@@ -57,7 +57,7 @@ const TOP_N = 10;
 const LEVELS = {
   easy: { label: "EASY", speed: 0.75, gap: 1.35, ramp: 1.5, panel: 0.7, green: 0.13, shield: 0.03 },
   medium: { label: "MEDIUM", speed: 1, gap: 1, ramp: 1, panel: 0.85, green: 0.08, shield: 0.02 },
-  hard: { label: "HARD", speed: 1.25, gap: 0.75, ramp: 0.7, panel: 1, green: 0.04, shield: 0.012, bounce: true },
+  hard: { label: "HARD", speed: 1.25, gap: 0.75, ramp: 0.7, panel: 0.85, green: 0.04, shield: 0.012, bounce: true },
 };
 const PANEL_LENGTH = 0.45; // full-size panel, as a fraction of the screen's shorter side
 const LEVEL_ORDER = ["easy", "medium", "hard"];
