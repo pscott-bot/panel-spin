@@ -38,6 +38,13 @@ const COLORS = {
 };
 const LINE = 1.6; // vector stroke width
 
+// ---------- High scores ----------
+// The shared top-10 table lives in a Google Sheet, reached through the
+// Apps Script web app in apps-script/Code.gs. Paste its /exec URL here.
+// Left empty (or if the service can't be reached), scores are kept on this device only.
+const SCORES_URL = "";
+const TOP_N = 10;
+
 // ---------- State ----------
 let W = 0, H = 0, unit = 0;
 const panel = { x: 0, y: 0, vx: 0, vy: 0, length: 0, thickness: 0, angle: 0, spin: SPIN };
@@ -55,6 +62,12 @@ let hitObject = null;
 let debris = [];
 let stars = [];
 let starSpeed = 0; // current base speed of the starfield, px/s
+
+// Leaderboard. status: local | loading | online | saving | offline
+const board = { scores: [], status: "local", mine: -1 };
+// Initials entry after a qualifying score: { letters: ["A","B","C"], slot: 0 }
+let entry = null;
+let entryBoxes = []; // tap targets drawn on the entry screen
 
 const input = { up: false, down: false, left: false, right: false, boost: false, brake: false };
 const drag = { active: false, offX: 0, offY: 0 };
@@ -106,6 +119,7 @@ const KEYS = {
 };
 
 document.addEventListener("keydown", e => {
+  if (entry) { entryKey(e); return; }
   const dir = KEYS[e.key];
   if (dir) { e.preventDefault(); input[dir] = true; begin(); }
   else if (e.key === " ") {
@@ -143,6 +157,7 @@ document.addEventListener("keyup", e => {
 
 // Touch / mouse: drag anywhere to move the panel (it keeps its offset from your finger).
 canvas.addEventListener("pointerdown", e => {
+  if (entry) { entryTap(e.clientX, e.clientY); return; }
   begin();
   drag.active = true;
   drag.offX = panel.x - e.clientX;
@@ -166,7 +181,7 @@ window.addEventListener("blur", releaseInput);
 
 function begin() {
   if (state === "ready") start();
-  else if (state === "over" && performance.now() - overAt > 600) start();
+  else if (state === "over" && !entry && performance.now() - overAt > 600) start();
 }
 
 function start() {
@@ -404,6 +419,125 @@ function gameOver(o) {
     best = score;
     try { localStorage.setItem("panelSpinBest", String(best)); } catch (e) {}
   }
+  board.mine = -1;
+  if (qualifies(score)) {
+    let last = "AAA";
+    try { last = localStorage.getItem("panelSpinInitials") || "AAA"; } catch (e) {}
+    entry = { letters: last.split(""), slot: 0 };
+  }
+}
+
+// ---------- Leaderboard ----------
+function loadLocalScores() {
+  try { return JSON.parse(localStorage.getItem("panelSpinScores")) || []; } catch (e) { return []; }
+}
+
+function cleanScores(list) {
+  // Scores come from a shared sheet: keep only well-formed rows.
+  return (Array.isArray(list) ? list : [])
+    .map(r => ({ initials: String(r.initials || "").toUpperCase(), score: Math.floor(Number(r.score)) }))
+    .filter(r => /^[A-Z]{3}$/.test(r.initials) && Number.isFinite(r.score) && r.score > 0)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, TOP_N);
+}
+
+async function fetchScores() {
+  if (!SCORES_URL) {
+    board.scores = cleanScores(loadLocalScores());
+    board.status = "local";
+    return;
+  }
+  board.status = "loading";
+  try {
+    const res = await fetch(SCORES_URL);
+    const data = await res.json();
+    board.scores = cleanScores(data.scores);
+    board.status = "online";
+  } catch (e) {
+    board.scores = cleanScores(loadLocalScores());
+    board.status = "offline";
+  }
+}
+
+async function submitScore(initials, value) {
+  // Always keep a copy on this device, so nothing is lost if the sheet is unreachable.
+  const local = cleanScores([...loadLocalScores(), { initials, score: value }]);
+  try { localStorage.setItem("panelSpinScores", JSON.stringify(local)); } catch (e) {}
+
+  if (!SCORES_URL) {
+    board.scores = local;
+    board.status = "local";
+  } else {
+    board.status = "saving";
+    try {
+      // text/plain keeps this a "simple" request, so Apps Script needs no CORS preflight.
+      const res = await fetch(SCORES_URL, {
+        method: "POST",
+        headers: { "Content-Type": "text/plain;charset=utf-8" },
+        body: JSON.stringify({ initials, score: value }),
+      });
+      const data = await res.json();
+      if (data.error) throw new Error(data.error);
+      board.scores = cleanScores(data.scores);
+      board.status = "online";
+    } catch (e) {
+      board.scores = local;
+      board.status = "offline";
+    }
+  }
+  board.mine = board.scores.findIndex(r => r.initials === initials && r.score === value);
+}
+
+function qualifies(value) {
+  if (value <= 0 || board.status === "loading") return false;
+  const s = board.scores;
+  return s.length < TOP_N || value > s[s.length - 1].score;
+}
+
+// ---------- Initials entry ----------
+const ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+
+function cycleLetter(i, step) {
+  const idx = ALPHABET.indexOf(entry.letters[i]);
+  entry.letters[i] = ALPHABET[(idx + step + 26) % 26];
+}
+
+function entryKey(e) {
+  if (/^[a-zA-Z]$/.test(e.key)) {
+    entry.letters[entry.slot] = e.key.toUpperCase();
+    entry.slot = Math.min(2, entry.slot + 1);
+  } else if (e.key === "Backspace" || e.key === "ArrowLeft") {
+    entry.slot = Math.max(0, entry.slot - 1);
+  } else if (e.key === "ArrowRight") {
+    entry.slot = Math.min(2, entry.slot + 1);
+  } else if (e.key === "ArrowUp") {
+    cycleLetter(entry.slot, 1);
+  } else if (e.key === "ArrowDown") {
+    cycleLetter(entry.slot, -1);
+  } else if (e.key === "Enter") {
+    submitEntry();
+  } else {
+    return;
+  }
+  e.preventDefault();
+}
+
+function entryTap(x, y) {
+  const hit = entryBoxes.find(b => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h);
+  if (!hit) return;
+  if (hit.action === "ok") submitEntry();
+  else {
+    entry.slot = hit.slot;
+    cycleLetter(hit.slot, hit.action === "up" ? 1 : -1);
+  }
+}
+
+function submitEntry() {
+  const initials = entry.letters.join("");
+  try { localStorage.setItem("panelSpinInitials", initials); } catch (e) {}
+  entry = null;
+  overAt = performance.now(); // short pause before space/tap can restart
+  submitScore(initials, score);
 }
 
 // ---------- Draw ----------
@@ -517,11 +651,78 @@ function drawHud() {
     text("DON'T LET THE PANEL TOUCH ANYTHING", cx, cy + s * 1.8, s * 0.6, COLORS.dim);
     text("ARROWS / WASD OR DRAG TO MOVE", cx, cy + s * 2.8, s * 0.6, COLORS.dim);
     text("HOLD SPACE TO SPIN FASTER, SHIFT TO STOP", cx, cy + s * 3.8, s * 0.6, COLORS.dim);
+    drawBoard(s);
+  } else if (state === "over" && entry) {
+    drawEntry(cx, cy, s);
   } else if (state === "over") {
     text("GAME OVER", cx, cy, s * 1.6, COLORS.hit);
     text(`SCORE ${score}   BEST ${best}`, cx, cy + s * 1.8, s * 0.7);
     text("SPACE OR TAP TO PLAY AGAIN", cx, cy + s * 2.8, s * 0.6, COLORS.dim);
+    drawBoard(s);
   }
+}
+
+function drawEntry(cx, cy, s) {
+  text("NEW HIGH SCORE", cx, cy, s * 1.3);
+  text(`SCORE ${score}   ENTER YOUR INITIALS`, cx, cy + s * 1.5, s * 0.6, COLORS.dim);
+
+  // Three big letters; the current slot is underlined. Tap above/below a letter to change it.
+  const size = s * 2;
+  const gap = size * 0.95;
+  const ly = cy + s * 3.6;
+  entryBoxes = [];
+  entry.letters.forEach((ch, i) => {
+    const x = cx + (i - 1) * gap;
+    text(ch, x, ly, size);
+    if (i === entry.slot && Math.floor(performance.now() / 400) % 2 === 0) {
+      ctx.beginPath();
+      ctx.moveTo(x - size * 0.32, ly + size * 0.6);
+      ctx.lineTo(x + size * 0.32, ly + size * 0.6);
+      stroke();
+    }
+    // Small arrows above and below each letter.
+    text("\u25B2", x, ly - size * 0.85, s * 0.45, COLORS.dim);
+    text("\u25BC", x, ly + size * 0.95, s * 0.45, COLORS.dim);
+    const bw = gap * 0.9;
+    entryBoxes.push({ x: x - bw / 2, y: ly - size * 1.2, w: bw, h: size * 1.2, slot: i, action: "up" });
+    entryBoxes.push({ x: x - bw / 2, y: ly, w: bw, h: size * 1.3, slot: i, action: "down" });
+  });
+
+  // OK button.
+  const by = ly + size * 1.6, bw = s * 3.2, bh = s * 1.3;
+  ctx.beginPath();
+  ctx.rect(cx - bw / 2, by, bw, bh);
+  stroke();
+  text("OK", cx, by + bh / 2, s * 0.7);
+  entryBoxes.push({ x: cx - bw / 2, y: by, w: bw, h: bh, action: "ok" });
+
+  text("TYPE OR USE ARROWS, ENTER TO SAVE", cx, by + bh + s * 1.1, s * 0.5, COLORS.dim);
+}
+
+function drawBoard(s) {
+  // Top-10 table, right of centre so it stays clear of the panel's starting spot.
+  const x = W * 0.75;
+  let y = H * 0.18 + s * 5.4;
+  const fs = s * 0.6, row = fs * 1.6;
+  const note = {
+    local: "ON THIS DEVICE",
+    loading: "LOADING...",
+    saving: "SAVING...",
+    offline: "OFFLINE - ON THIS DEVICE",
+    online: "",
+  }[board.status];
+  text("TOP 10", x, y, s * 0.8);
+  if (note) text(note, x, y + row, fs * 0.75, COLORS.dim);
+  y += row * (note ? 2.2 : 1.6);
+  if (!board.scores.length && board.status !== "loading") {
+    text("NO SCORES YET", x, y, fs, COLORS.dim);
+    return;
+  }
+  board.scores.forEach((r, i) => {
+    const mine = i === board.mine;
+    const line = `${String(i + 1).padStart(2, " ")}. ${r.initials}  ${String(r.score).padStart(5, " ")}`;
+    text(mine ? `> ${line} <` : line, x, y + i * row, fs, mine ? COLORS.text : COLORS.dim);
+  });
 }
 
 function draw() {
@@ -543,4 +744,5 @@ function frame(now) {
   draw();
   requestAnimationFrame(frame);
 }
+fetchScores();
 requestAnimationFrame(frame);
