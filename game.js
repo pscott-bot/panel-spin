@@ -8,7 +8,7 @@ const SPIN_EASE = 8;          // how quickly spin changes between normal and boo
 const BRAKE_EASE = 30;        // how quickly Shift brings the spin to a stop
 const TAP_TIME = 200;         // ms: a Shift press shorter than this latches the stop on
 const BOOST_DRAIN = 0.5;      // meter used per second of boost (full meter = 2s)
-const BOOST_RECHARGE = 0.3;   // meter regained per second when not boosting (~3.3s to fill)
+const BOOST_PER_ROCK = 0.1;   // meter regained for each rock that leaves the screen on the left (10 = full)
 const BOOST_UNLOCK = 0.35;    // after emptying, meter must refill to this before boost works again
 const MOVE_SPEED = 0.9;       // panel speed, in screen-units per second
 const MOVE_EASE = 14;         // how quickly the panel reaches full speed / stops
@@ -82,6 +82,7 @@ let W = 0, H = 0, unit = 0;
 const panel = { x: 0, y: 0, vx: 0, vy: 0, length: 0, baseLength: 0, scale: 1, thickness: 0, angle: 0, spin: SPIN };
 let boost = 1;            // 0..1 meter
 let boostLocked = false;  // true after running dry, until recharged to BOOST_UNLOCK
+let meterFlash = 0;       // seconds left of the refill highlight
 let objects = [];
 let state = "ready"; // ready | playing | over
 let elapsed = 0;
@@ -463,9 +464,9 @@ function hitsPanel(o) {
 
 // ---------- Update ----------
 function update(dt) {
-  // Spin meter: boost (space) and brake (Shift) both drain it at the same rate;
-  // it recharges otherwise. Running dry locks it until it refills to
-  // BOOST_UNLOCK, so it can't be feathered at empty. Brake wins if both are held.
+  // Spin meter: boost (space) and brake (Shift) both drain it at the same rate.
+  // It only refills as rocks leave the screen on the left (see below). Running
+  // dry locks it until it refills to BOOST_UNLOCK. Brake wins if both are held.
   const canUse = state === "playing" && !boostLocked && boost > 0;
   const braking = canUse && input.brake;
   const boosting = canUse && !braking && input.boost;
@@ -477,9 +478,6 @@ function update(dt) {
       input.boost = false;
       input.brake = false;
     }
-  } else {
-    boost = Math.min(1, boost + BOOST_RECHARGE * dt);
-    if (boostLocked && boost >= BOOST_UNLOCK) boostLocked = false;
   }
   const slowFactor = effects.slow > 0 ? POWER.slow : 1;
   const targetSpin = (braking ? 0 : boosting ? BOOST_SPIN : SPIN) * slowFactor;
@@ -494,6 +492,7 @@ function update(dt) {
     d.life -= dt;
   }
   debris = debris.filter(d => d.life > 0);
+  meterFlash = Math.max(0, meterFlash - dt);
   for (const p of popups) {
     p.y -= unit * 0.08 * dt;
     p.life -= dt;
@@ -549,8 +548,19 @@ function update(dt) {
 
   // Rocks that make it off the left edge score a point; power-ups don't.
   const gone = o => o.x <= -o.size * 2 || o.y <= -H || o.y >= H * 2;
-  for (const o of objects) if (!o.dead && o.kind === "rock" && gone(o)) score++;
+  // Each one also refills the spin meter a little.
+  for (const o of objects) {
+    if (o.dead || o.kind !== "rock" || !gone(o)) continue;
+    score++;
+    refillMeter();
+  }
   objects = objects.filter(o => !o.dead && !gone(o));
+}
+
+function refillMeter() {
+  boost = Math.min(1, boost + BOOST_PER_ROCK);
+  if (boostLocked && boost >= BOOST_UNLOCK) boostLocked = false;
+  meterFlash = 0.25; // brief highlight on the meter
 }
 
 function gameOver(o) {
@@ -820,6 +830,14 @@ function drawBoostMeter(pad, s) {
   stroke(COLORS.dim);
   ctx.fillStyle = boostLocked ? COLORS.dim : COLORS.line;
   ctx.fillRect(x + 3, y + 3, Math.max(0, (w - 6) * boost), h - 6);
+  if (meterFlash > 0) {
+    // A rock just refilled it: a fading outline around the bar.
+    ctx.globalAlpha = meterFlash / 0.25;
+    ctx.beginPath();
+    ctx.rect(x - 3, y - 3, w + 6, h + 6);
+    stroke(COLORS.line);
+    ctx.globalAlpha = 1;
+  }
 }
 
 function drawHud() {

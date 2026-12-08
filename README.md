@@ -20,7 +20,7 @@ python3 -m http.server 8123
 | ← / → on the title or game-over screen | Choose Easy, Medium or Hard |
 | Space / Enter / tap, or tap a level | Start or restart |
 
-The spin meter drains while boosting or stopping and recharges otherwise. If it runs dry it locks until it refills past the tick mark. Rocks come faster and more often the longer you survive. Easy, Medium and Hard change how fast they move, how often they come and how quickly the game ramps up.
+The spin meter drains while boosting or stopping, and only refills as rocks leave the screen on the left: each one adds a tenth. If it runs dry it locks until it refills past the tick mark. Rocks come faster and more often the longer you survive. Easy, Medium and Hard change how fast they move, how often they come and how quickly the game ramps up.
 
 ### Pick-ups
 
