@@ -20,14 +20,14 @@ python3 -m http.server 8123
 | ← / → on the title or game-over screen | Choose Easy, Medium or Hard |
 | Space / Enter / tap, or tap a level | Start or restart |
 
-The spin meter drains while boosting or stopping, and only refills as rocks leave the screen on the left: each one adds a tenth. If it runs dry it locks until it refills past the tick mark. Rocks come faster and more often the longer you survive. Easy, Medium and Hard change how fast they move, how often they come, how quickly the game ramps up, and the panel length (Easy 70%, Medium 85%, Hard full size).
+The spin meter drains while boosting or stopping, and only refills as rocks leave the screen on the left: each one adds a tenth. If it runs dry it locks until it refills past the tick mark. Rocks come faster and more often the longer you survive. Easy, Medium and Hard change how fast they move, how often they come, how quickly the game ramps up, and the panel length (Easy 70%, Medium 85%, Hard full size). On Hard, rocks that collide bounce off each other, bigger ones pushing smaller ones harder; a rock knocked off the top or bottom still scores, one knocked back out on the right doesn't.
 
 ### Pick-ups
 
 | Colour | Effect |
 |---|---|
 | Green | Shrinks the panel or slows its spin for 10 seconds. About 1 in 10 is a 10-second shield instead: rocks that hit the panel shatter (and score) rather than ending the game. Greens stack: each extra shrink or slow goes further (shrink 60% → 45% → 34% → 25% floor; slow 40% → 24% → 14% → 10% floor) and restarts the 10 seconds, and each extra shield adds 10 seconds (up to 30). Greens are commonest on Easy (13% of objects), then Medium (8%), then Hard (4%). |
-| Purple | Makes the panel 25% longer for 10 seconds. |
+| Purple | Either makes the panel 25% longer, or speeds up every rock by 1.5× ("FAST ROCKS"), for 10 seconds. It's about 50/50 which. |
 
 Active effects and their seconds remaining show bottom-right.
 

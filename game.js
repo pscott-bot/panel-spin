@@ -52,10 +52,11 @@ const TOP_N = 10;
 // ramp: how long the game takes to get harder (bigger = slower build-up).
 // panel: panel length multiplier (a shorter panel is easier to keep clear).
 // green: chance each spawned object is a green (helpful) pick-up.
+// bounce: rocks bounce off each other when they collide.
 const LEVELS = {
   easy: { label: "EASY", speed: 0.75, gap: 1.35, ramp: 1.5, panel: 0.7, green: 0.13 },
   medium: { label: "MEDIUM", speed: 1, gap: 1, ramp: 1, panel: 0.85, green: 0.08 },
-  hard: { label: "HARD", speed: 1.25, gap: 0.75, ramp: 0.7, panel: 1, green: 0.04 },
+  hard: { label: "HARD", speed: 1.25, gap: 0.75, ramp: 0.7, panel: 1, green: 0.04, bounce: true },
 };
 const PANEL_LENGTH = 0.45; // full-size panel, as a fraction of the screen's shorter side
 const LEVEL_ORDER = ["easy", "medium", "hard"];
@@ -65,7 +66,8 @@ const LEVEL_ORDER = ["easy", "medium", "hard"];
 // Greens stack: each extra shrink or slow goes further (down to a floor) and
 // restarts the 10s timer; each extra shield adds 10s. All stacks end together
 // when the timer runs out. How often greens appear depends on the level.
-// Purple: makes the panel longer (bad); doesn't stack.
+// Purple (bad), doesn't stack: either makes the panel longer or speeds up
+// every rock on screen for a while (about 50/50).
 const POWER = {
   purpleChance: 0.05,  // chance each spawned object is purple
   shieldShare: 0.1,    // share of greens that are a shield
@@ -79,12 +81,14 @@ const POWER = {
   slowStack: 0.6,      // ...times this for each extra one
   slowMin: 0.1,        // never slower than this
   grow: 1.25,          // panel length while grown
+  rush: 1.5,           // rock speed multiplier during "fast rocks"
 };
 const EFFECTS = [
   { key: "shield", label: "SHIELD", color: COLORS.green },
   { key: "shrink", label: "SHRINK", color: COLORS.green },
   { key: "slow", label: "SLOW SPIN", color: COLORS.green },
   { key: "grow", label: "GROW", color: COLORS.purple },
+  { key: "rush", label: "FAST ROCKS", color: COLORS.purple },
 ];
 
 // ---------- State ----------
@@ -106,8 +110,9 @@ function loadBest() {
   try { return Number(localStorage.getItem(storeKey("panelSpinBest"))) || 0; } catch (e) { return 0; }
 }
 let best = loadBest();
-const effects = { shield: 0, shrink: 0, slow: 0, grow: 0 }; // seconds remaining
+const effects = { shield: 0, shrink: 0, slow: 0, grow: 0, rush: 0 }; // seconds remaining
 const stacks = { shrink: 0, slow: 0 }; // how many greens of each kind are active
+let rushScale = 1; // eases toward POWER.rush while "fast rocks" is on
 let popups = []; // floating labels when a power-up is collected
 let overAt = 0;
 let hitObject = null;
@@ -274,6 +279,7 @@ function start() {
   brakeKey.releasing = false;
   panel.spin = SPIN;
   panel.scale = 1;
+  rushScale = 1;
   panel.length = panel.baseLength;
   for (const k in effects) effects[k] = 0;
   for (const k in stacks) stacks[k] = 0;
@@ -336,7 +342,7 @@ function makeStars() {
 
 function updateStars(dt) {
   // Cruise slowly on the title screen, track rock speed in play, coast to a stop on game over.
-  const target = state === "playing" ? rockSpeed() : state === "ready" ? H * SPEED_START * 0.5 : 0;
+  const target = state === "playing" ? rockSpeed() * rushScale : state === "ready" ? H * SPEED_START * 0.5 : 0;
   starSpeed += (target - starSpeed) * Math.min(1, (state === "over" ? 1.5 : 3) * dt);
   for (const s of stars) {
     s.x -= starSpeed * s.layer.speed * dt;
@@ -422,7 +428,7 @@ function spawnPowerUp(kind) {
 
 function collect(o) {
   let effect;
-  if (o.kind === "purple") effect = "grow";
+  if (o.kind === "purple") effect = Math.random() < 0.5 ? "grow" : "rush";
   else {
     const r = Math.random();
     effect = r < POWER.shieldShare ? "shield" : r < POWER.shieldShare + (1 - POWER.shieldShare) / 2 ? "shrink" : "slow";
@@ -552,6 +558,7 @@ function update(dt) {
   const targetScale = shrinkFactor() * (effects.grow > 0 ? POWER.grow : 1);
   panel.scale += (targetScale - panel.scale) * Math.min(1, 6 * dt);
   panel.length = panel.baseLength * panel.scale;
+  rushScale += ((effects.rush > 0 ? POWER.rush : 1) - rushScale) * Math.min(1, 4 * dt);
 
   // Move: arrow keys / WASD, normalised so diagonals aren't faster.
   let mx = (input.right ? 1 : 0) - (input.left ? 1 : 0);
@@ -573,9 +580,12 @@ function update(dt) {
   }
 
   for (const o of objects) {
-    o.x += o.vx * dt;
-    o.y += o.vy * dt;
+    o.x += o.vx * dt * rushScale;
+    o.y += o.vy * dt * rushScale;
     o.rot += o.rotSpeed * dt;
+  }
+  if (LEVELS[level].bounce) bounceRocks();
+  for (const o of objects) {
     if (o.dead || !hitsPanel(o)) continue;
     if (o.kind !== "rock") {
       collect(o);
@@ -593,16 +603,58 @@ function update(dt) {
   }
 
   // Rocks that make it off the left edge score a point; power-ups don't.
-  const gone = o => o.x <= -o.size * 2 || o.y <= -H || o.y >= H * 2;
+  // (On Hard, a rock knocked off the top or bottom counts too.)
+  const gone = o => o.x <= -o.size * 2 || o.y <= -o.size * 2 || o.y >= H + o.size * 2;
+  // A rock knocked back out on the right just disappears, no point.
+  const lost = o => o.vx > 0 && o.x >= W + o.size * 6;
   // Each one also refills the spin meter a little.
   for (const o of objects) {
     if (o.dead || o.kind !== "rock" || !gone(o)) continue;
     score++;
     refillMeter();
     // Show it just inside the left edge, at the height the rock left.
-    plusOne(unit * 0.04, Math.max(unit * 0.08, Math.min(H - unit * 0.12, o.y)), COLORS.line);
+    // Show it just inside the edge it left by, at the place it left.
+    const px = Math.max(unit * 0.04, Math.min(W - unit * 0.04, o.x));
+    plusOne(px, Math.max(unit * 0.08, Math.min(H - unit * 0.12, o.y)), COLORS.line);
   }
-  objects = objects.filter(o => !o.dead && !gone(o));
+  objects = objects.filter(o => !o.dead && !gone(o) && !lost(o));
+}
+
+// Hard only: rocks that touch bounce apart. Each is treated as a circle;
+// heavier (bigger) rocks push lighter ones further.
+const BOUNCE_RADIUS = 0.85;   // circle radius as a fraction of rock size
+const BOUNCE_RESTITUTION = 0.9;
+function bounceRocks() {
+  const rocks = objects.filter(o => o.kind === "rock" && !o.dead);
+  for (let i = 0; i < rocks.length; i++) {
+    for (let j = i + 1; j < rocks.length; j++) {
+      const a = rocks[i], b = rocks[j];
+      const dx = b.x - a.x, dy = b.y - a.y;
+      const minDist = (a.size + b.size) * BOUNCE_RADIUS;
+      const d2 = dx * dx + dy * dy;
+      if (d2 >= minDist * minDist) continue;
+      const dist = Math.sqrt(d2) || 0.001;
+      const nx = dx / dist, ny = dy / dist;
+      const ma = a.size * a.size, mb = b.size * b.size;
+      // Separate them so they no longer overlap, split by mass.
+      const push = minDist - dist;
+      a.x -= nx * push * mb / (ma + mb);
+      a.y -= ny * push * mb / (ma + mb);
+      b.x += nx * push * ma / (ma + mb);
+      b.y += ny * push * ma / (ma + mb);
+      // Only bounce if they're moving towards each other.
+      const closing = (b.vx - a.vx) * nx + (b.vy - a.vy) * ny;
+      if (closing >= 0) continue;
+      const impulse = (-(1 + BOUNCE_RESTITUTION) * closing) / (1 / ma + 1 / mb);
+      a.vx -= (impulse / ma) * nx;
+      a.vy -= (impulse / ma) * ny;
+      b.vx += (impulse / mb) * nx;
+      b.vy += (impulse / mb) * ny;
+      // A little extra tumble from the knock.
+      a.rotSpeed += (Math.random() - 0.5) * 2;
+      b.rotSpeed += (Math.random() - 0.5) * 2;
+    }
+  }
 }
 
 function refillMeter() {
@@ -931,12 +983,12 @@ function drawHud() {
 }
 
 function drawLegend(cx, y, s) {
-  // "◆ SHRINK / SLOW / SHIELD   ◆ GROW", each part in its colour.
+  // "◆ SHRINK / SLOW / SHIELD   ◆ GROW / FAST ROCKS", each part in its colour.
   const fs = s * 0.6;
   const parts = [
     ["\u25C6 SHRINK / SLOW / SHIELD", COLORS.green],
     ["   ", COLORS.dim],
-    ["\u25C6 GROW", COLORS.purple],
+    ["\u25C6 GROW / FAST ROCKS", COLORS.purple],
   ];
   ctx.font = `${fs}px "SF Mono", Menlo, Consolas, monospace`;
   const total = parts.reduce((w, [t]) => w + ctx.measureText(t).width, 0);
