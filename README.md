@@ -26,8 +26,8 @@ The spin meter drains while boosting or stopping and recharges otherwise. If it 
 
 | Colour | Effect |
 |---|---|
-| Green | Shrinks the panel or slows its spin for 8 seconds. About 1 in 10 is a 4-second shield instead: rocks that hit the panel shatter (and score) rather than ending the game. |
-| Purple | Makes the panel 50% longer for 8 seconds. |
+| Green | Shrinks the panel or slows its spin for 10 seconds. About 1 in 10 is a 10-second shield instead: rocks that hit the panel shatter (and score) rather than ending the game. |
+| Purple | Makes the panel 25% longer for 10 seconds. |
 
 Active effects and their seconds remaining show bottom-right.
 

@@ -64,10 +64,10 @@ const POWER = {
   greenChance: 0.07,   // chance each spawned object is green
   purpleChance: 0.05,  // ...or purple
   shieldShare: 0.1,    // share of greens that are a shield
-  duration: 8,         // seconds for shrink / slow / grow
-  shieldDuration: 4,   // seconds of shield
+  duration: 10,        // seconds for shrink / slow / grow
+  shieldDuration: 10,  // seconds of shield
   shrink: 0.6,         // panel length while shrunk
-  grow: 1.5,           // panel length while grown
+  grow: 1.25,          // panel length while grown
   slow: 0.4,           // spin multiplier while slowed
 };
 const EFFECTS = [
