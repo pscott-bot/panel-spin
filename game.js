@@ -50,11 +50,13 @@ const TOP_N = 10;
 // ---------- Difficulty levels ----------
 // speed: rock speed multiplier. gap: time-between-rocks multiplier.
 // ramp: how long the game takes to get harder (bigger = slower build-up).
+// panel: panel length multiplier (a shorter panel is easier to keep clear).
 const LEVELS = {
-  easy: { label: "EASY", speed: 0.75, gap: 1.35, ramp: 1.5 },
-  medium: { label: "MEDIUM", speed: 1, gap: 1, ramp: 1 },
-  hard: { label: "HARD", speed: 1.25, gap: 0.75, ramp: 0.7 },
+  easy: { label: "EASY", speed: 0.75, gap: 1.35, ramp: 1.5, panel: 0.7 },
+  medium: { label: "MEDIUM", speed: 1, gap: 1, ramp: 1, panel: 0.85 },
+  hard: { label: "HARD", speed: 1.25, gap: 0.75, ramp: 0.7, panel: 1 },
 };
+const PANEL_LENGTH = 0.45; // full-size panel, as a fraction of the screen's shorter side
 const LEVEL_ORDER = ["easy", "medium", "hard"];
 
 // ---------- Power-ups ----------
@@ -140,6 +142,11 @@ function clampPanel() {
   panel.y = Math.max(m, Math.min(H - m, panel.y));
 }
 
+function sizePanel() {
+  panel.baseLength = unit * PANEL_LENGTH * LEVELS[level].panel;
+  panel.length = panel.baseLength * panel.scale;
+}
+
 function resize() {
   const dpr = window.devicePixelRatio || 1;
   const first = W === 0;
@@ -149,8 +156,7 @@ function resize() {
   canvas.height = H * dpr;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   unit = Math.min(W, H);
-  panel.baseLength = unit * 0.45;
-  panel.length = panel.baseLength * panel.scale;
+  sizePanel();
   panel.thickness = Math.max(6, unit * 0.022);
   if (first) resetPanelPosition();
   clampPanel();
@@ -265,6 +271,8 @@ function setLevel(lvl) {
   level = lvl;
   try { localStorage.setItem("panelSpinLevel", lvl); } catch (e) {}
   best = loadBest();
+  sizePanel();
+  clampPanel();
   levelButtons.forEach(b => b.setAttribute("aria-checked", String(b.dataset.level === lvl)));
   board.mine = -1;
   fetchScores();
