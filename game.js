@@ -44,7 +44,7 @@ const LINE = 1.6; // vector stroke width
 // The shared top-10 table lives in a Google Sheet, reached through the
 // Apps Script web app in apps-script/Code.gs. Paste its /exec URL here.
 // Left empty (or if the service can't be reached), scores are kept on this device only.
-const SCORES_URL = "https://script.google.com/macros/s/AKfycby_H0SCEJa-eyxaU1YSm5_7D0XPuss6dPR6kg2a7nRBOyOMsQFjU0y0b69EAoIZvqcl/exec";
+const SCORES_URL = "https://script.google.com/macros/s/AKfycbxupzTibo3MhbFWebN-nxTxw8XM1GssNjKaFzaJhzZt-5fdgUruHNqGoITDtdyv5Tls/exec";
 const TOP_N = 10;
 
 // ---------- Difficulty levels ----------
