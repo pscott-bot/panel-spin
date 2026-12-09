@@ -53,11 +53,12 @@ const TOP_N = 10;
 // panel: panel length multiplier (a shorter panel is easier to keep clear).
 // green: chance each spawned object is a green shrink / slow pick-up.
 // shield: chance each spawned object is a shield (green ring).
+// bomb: chance each spawned object is a bomb (green star) that blows up every rock on screen.
 // bounce: rocks bounce off each other when they collide.
 const LEVELS = {
-  easy: { label: "EASY", speed: 0.75, gap: 1.35, ramp: 1.5, panel: 0.7, green: 0.13, shield: 0.03 },
-  medium: { label: "MEDIUM", speed: 1, gap: 1, ramp: 1, panel: 0.85, green: 0.08, shield: 0.02 },
-  hard: { label: "HARD", speed: 1.25, gap: 0.75, ramp: 0.7, panel: 0.85, green: 0.04, shield: 0.012, bounce: true },
+  easy: { label: "EASY", speed: 0.75, gap: 1.35, ramp: 1.5, panel: 0.7, green: 0.13, shield: 0.03, bomb: 0.02 },
+  medium: { label: "MEDIUM", speed: 1, gap: 1, ramp: 1, panel: 0.85, green: 0.08, shield: 0.02, bomb: 0.012 },
+  hard: { label: "HARD", speed: 1.25, gap: 0.75, ramp: 0.7, panel: 0.85, green: 0.04, shield: 0.012, bomb: 0.008, bounce: true },
 };
 const PANEL_LENGTH = 0.45; // full-size panel, as a fraction of the screen's shorter side
 const LEVEL_ORDER = ["easy", "medium", "hard"];
@@ -67,8 +68,8 @@ const LEVEL_ORDER = ["easy", "medium", "hard"];
 // Greens stack: each extra shrink or slow goes further (down to a floor) and
 // restarts the 10s timer; each extra shield adds 10s. All stacks end together
 // when the timer runs out. How often greens appear depends on the level.
-// Purple (bad), doesn't stack: either makes the panel longer or speeds up
-// every rock on screen for a while (about 50/50).
+// Purple (bad), doesn't stack: makes the panel longer, speeds up every rock
+// on screen, or reverses the spin, for a while (a third each).
 const POWER = {
   purpleChance: 0.05,  // chance each spawned object is purple
   duration: 10,        // seconds for shrink / slow / grow (restarts on each pick-up)
@@ -82,6 +83,8 @@ const POWER = {
   slowMin: 0.1,        // never slower than this
   grow: 1.25,          // panel length while grown
   rush: 1.5,           // rock speed multiplier during "fast rocks"
+  shieldSmall: 5,      // points for smashing a small rock with the shield...
+  shieldBig: 3,        // ...and a medium or large one
 };
 const EFFECTS = [
   { key: "shield", label: "SHIELD", color: COLORS.green },
@@ -89,6 +92,8 @@ const EFFECTS = [
   { key: "slow", label: "SLOW SPIN", color: COLORS.green },
   { key: "grow", label: "GROW", color: COLORS.purple },
   { key: "rush", label: "FAST ROCKS", color: COLORS.purple },
+  { key: "reverse", label: "REVERSE SPIN", color: COLORS.purple },
+  { key: "bomb", label: "BOMB", color: COLORS.green }, // instant, no timer
 ];
 
 // ---------- State ----------
@@ -110,8 +115,9 @@ function loadBest() {
   try { return Number(localStorage.getItem(storeKey("panelSpinBest"))) || 0; } catch (e) { return 0; }
 }
 let best = loadBest();
-const effects = { shield: 0, shrink: 0, slow: 0, grow: 0, rush: 0 }; // seconds remaining
+const effects = { shield: 0, shrink: 0, slow: 0, grow: 0, rush: 0, reverse: 0 }; // seconds remaining
 const stacks = { shrink: 0, slow: 0 }; // how many greens of each kind are active
+let flash = 0; // seconds left of the bomb's screen flash
 let rushScale = 1; // eases toward POWER.rush while "fast rocks" is on
 let popups = []; // floating labels when a power-up is collected
 let overAt = 0;
@@ -284,6 +290,7 @@ function start() {
   for (const k in effects) effects[k] = 0;
   for (const k in stacks) stacks[k] = 0;
   popups = [];
+  flash = 0;
   resetPanelPosition();
 }
 
@@ -379,15 +386,21 @@ function makeRockOutline() {
 const DIAMOND = [0, 1, 2, 3].map(i => ({ a: (i * Math.PI) / 2, r: 1 }));
 // Shields are an octagon (near-round), so they stand out from the green diamonds.
 const OCTAGON = [0, 1, 2, 3, 4, 5, 6, 7].map(i => ({ a: (i * Math.PI) / 4, r: 1 }));
+// Bombs are a spiky star.
+const STAR = Array.from({ length: 12 }, (_, i) => ({ a: (i * Math.PI) / 6, r: i % 2 ? 0.45 : 1 }));
+const SHAPES = { shield: OCTAGON, bomb: STAR };
 
 function spawnObject() {
   const roll = Math.random();
-  const { green, shield } = LEVELS[level];
+  const { green, shield, bomb } = LEVELS[level];
   if (roll < shield) return spawnPowerUp("green", "shield");
-  const kind = roll < shield + green ? "green"
-    : roll < shield + green + POWER.purpleChance ? "purple" : "rock";
+  if (roll < shield + bomb) return spawnPowerUp("green", "bomb");
+  const special = shield + bomb;
+  const kind = roll < special + green ? "green"
+    : roll < special + green + POWER.purpleChance ? "purple" : "rock";
   if (kind !== "rock") return spawnPowerUp(kind);
-  const size = unit * ROCK_SIZES[Math.floor(Math.random() * ROCK_SIZES.length)] * (0.9 + Math.random() * 0.2);
+  const sizeClass = Math.floor(Math.random() * ROCK_SIZES.length); // 0 = small
+  const size = unit * ROCK_SIZES[sizeClass] * (0.9 + Math.random() * 0.2);
   const reach = panel.length / 2 + size;
   // Bigger rocks drift a little slower.
   const sizeFactor = 1.15 - (size / unit) * 4;
@@ -398,6 +411,7 @@ function spawnObject() {
     : size + Math.random() * (H - size * 2);
   objects.push({
     kind: "rock",
+    sizeClass,
     outline: makeRockOutline(),
     x: W + size * 2,
     y,
@@ -410,8 +424,8 @@ function spawnObject() {
 }
 
 function spawnPowerUp(kind, effect) {
-  // A spinning diamond (an octagon for shields), aimed through the panel's height half the time.
-  const size = unit * (effect === "shield" ? 0.036 : 0.032);
+  // A spinning diamond (octagon for shields, star for bombs), aimed through the panel's height half the time.
+  const size = unit * (SHAPES[effect] ? 0.036 : 0.032);
   const reach = panel.length / 2 + size;
   const y = Math.random() < 0.5
     ? panel.y + (Math.random() * 2 - 1) * reach
@@ -419,7 +433,7 @@ function spawnPowerUp(kind, effect) {
   objects.push({
     kind,
     effect,
-    outline: effect === "shield" ? OCTAGON : DIAMOND,
+    outline: SHAPES[effect] || DIAMOND,
     x: W + size * 2,
     y,
     vx: -rockSpeed() * (0.85 + Math.random() * 0.3),
@@ -433,9 +447,11 @@ function spawnPowerUp(kind, effect) {
 function collect(o) {
   let effect;
   if (o.effect) effect = o.effect;
-  else if (o.kind === "purple") effect = Math.random() < 0.5 ? "grow" : "rush";
+  else if (o.kind === "purple") effect = ["grow", "rush", "reverse"][Math.floor(Math.random() * 3)];
   else effect = Math.random() < 0.5 ? "shrink" : "slow";
-  if (effect === "shield") {
+  if (effect === "bomb") {
+    detonate();
+  } else if (effect === "shield") {
     effects.shield = Math.min(POWER.shieldMax, effects.shield + POWER.shieldDuration);
   } else {
     if (effect in stacks) stacks[effect]++;
@@ -444,6 +460,18 @@ function collect(o) {
   const info = EFFECTS.find(e => e.key === effect);
   popups.push({ text: effectLabel(info), x: o.x, y: o.y, life: 1.2, color: info.color });
   burst(o, info.color);
+}
+
+function detonate() {
+  // Bomb: every rock on screen blows up, +1 each.
+  for (const r of objects) {
+    if (r.dead || r.kind !== "rock") continue;
+    burst(r, COLORS.green);
+    r.dead = true;
+    score++;
+    plusOne(r.x, r.y, COLORS.green);
+  }
+  flash = 0.35;
 }
 
 function effectLabel(e) {
@@ -532,7 +560,7 @@ function update(dt) {
       input.brake = false;
     }
   }
-  const targetSpin = (braking ? 0 : boosting ? BOOST_SPIN : SPIN) * slowFactor();
+  const targetSpin = (braking ? 0 : boosting ? BOOST_SPIN : SPIN) * slowFactor() * (effects.reverse > 0 ? -1 : 1);
   panel.spin += (targetSpin - panel.spin) * Math.min(1, (braking ? BRAKE_EASE : SPIN_EASE) * dt);
   if (braking && Math.abs(panel.spin) < 0.02) panel.spin = 0; // come to a dead stop
   panel.angle += panel.spin * dt;
@@ -545,6 +573,7 @@ function update(dt) {
   }
   debris = debris.filter(d => d.life > 0);
   meterFlash = Math.max(0, meterFlash - dt);
+  flash = Math.max(0, flash - dt);
   for (const p of popups) {
     p.y -= unit * 0.08 * dt;
     p.life -= dt;
@@ -593,11 +622,12 @@ function update(dt) {
       collect(o);
       o.dead = true;
     } else if (effects.shield > 0) {
-      // Shielded: the rock shatters instead, and counts as dodged.
+      // Shielded: the rock shatters instead. Small rocks are worth more.
       burst(o, COLORS.green);
       o.dead = true;
-      score++;
-      plusOne(o.x, o.y - o.size * 1.5, COLORS.green); // just above, clear of the panel
+      const pts = o.sizeClass === 0 ? POWER.shieldSmall : POWER.shieldBig;
+      score += pts;
+      plusOne(o.x, o.y - o.size * 1.5, COLORS.green, pts); // just above, clear of the panel
     } else {
       gameOver(o);
       return;
@@ -891,8 +921,8 @@ function drawObject(o) {
   if (o.kind !== "rock") outline(polygonOf({ ...o, size: o.size * 0.45 }));
 }
 
-function plusOne(x, y, color) {
-  popups.push({ text: "+1", x, y, life: 0.9, color });
+function plusOne(x, y, color, n = 1) {
+  popups.push({ text: `+${n}`, x, y, life: 0.9, color });
 }
 
 function drawPopups() {
@@ -908,7 +938,7 @@ function drawEffects(pad, s) {
   const fs = Math.max(13, s * 0.55);
   let y = H - pad;
   for (const e of EFFECTS) {
-    if (effects[e.key] <= 0) continue;
+    if (!(effects[e.key] > 0)) continue; // also skips the bomb, which has no timer
     text(`${effectLabel(e)} ${Math.ceil(effects[e.key])}`, W - pad, y, fs, e.color, "right");
     y -= fs * 1.5;
   }
@@ -979,7 +1009,7 @@ function drawHud() {
     text("ARROWS / WASD OR DRAG TO MOVE", cx, cy + s * 2.8, s * 0.6, COLORS.dim);
     text("HOLD SPACE TO SPIN FASTER, SHIFT TO STOP", cx, cy + s * 3.8, s * 0.6, COLORS.dim);
     drawLegend(cx, cy + s * 4.8, s);
-    placePicker(cy + s * 5.8);
+    placePicker(cy + s * 6.6);
     drawTitleBoards(s);
   } else if (state === "over" && entry) {
     // The initials form (HTML) covers the top; just keep the table visible.
@@ -997,20 +1027,10 @@ function drawHud() {
 }
 
 function drawLegend(cx, y, s) {
-  // "◆ SHRINK / SLOW   ○ SHIELD   ◆ GROW / FAST ROCKS", each part in its colour.
+  // Two lines: the green (good) pick-ups, then the purple (bad) ones.
   const fs = s * 0.6;
-  const parts = [
-    ["\u25C6 SHRINK / SLOW   \u25CB SHIELD", COLORS.green],
-    ["   ", COLORS.dim],
-    ["\u25C6 GROW / FAST ROCKS", COLORS.purple],
-  ];
-  ctx.font = `${fs}px "SF Mono", Menlo, Consolas, monospace`;
-  const total = parts.reduce((w, [t]) => w + ctx.measureText(t).width, 0);
-  let x = cx - total / 2;
-  for (const [t, c] of parts) {
-    text(t, x, y, fs, c, "left");
-    x += ctx.measureText(t).width;
-  }
+  text("\u25C6 SHRINK / SLOW   \u25CB SHIELD   \u2733 BOMB", cx, y, fs, COLORS.green);
+  text("\u25C6 GROW / FAST ROCKS / REVERSE SPIN", cx, y + fs * 1.4, fs, COLORS.purple);
 }
 
 let pickerTop = -1;
@@ -1103,6 +1123,13 @@ function drawBoard(s) {
 function draw() {
   ctx.fillStyle = COLORS.bg;
   ctx.fillRect(0, 0, W, H);
+  if (flash > 0) {
+    // Bomb: a quick green wash over the screen.
+    ctx.globalAlpha = (flash / 0.35) * 0.25;
+    ctx.fillStyle = COLORS.green;
+    ctx.fillRect(0, 0, W, H);
+    ctx.globalAlpha = 1;
+  }
   drawStars();
   objects.forEach(drawObject);
   drawDebris();

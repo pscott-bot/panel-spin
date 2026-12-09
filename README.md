@@ -27,8 +27,9 @@ The spin meter drains while boosting or stopping, and only refills as rocks leav
 | Colour | Effect |
 |---|---|
 | Green diamond | Shrinks the panel or slows its spin for 10 seconds. Greens stack: each extra shrink or slow goes further (shrink 60% → 45% → 34% → 25% floor; slow 40% → 24% → 14% → 10% floor) and restarts the 10 seconds. Greens are commonest on Easy (13% of objects), then Medium (8%), then Hard (4%). |
-| Green octagon | A 10-second shield: rocks that hit the panel shatter (and score) rather than ending the game. Each extra shield adds 10 seconds (up to 30). Shields are 3% of objects on Easy, 2% on Medium, 1.2% on Hard. |
-| Purple | Either makes the panel 25% longer, or speeds up every rock by 1.5× ("FAST ROCKS"), for 10 seconds. It's about 50/50 which. |
+| Green octagon | A 10-second shield: rocks that hit the panel shatter rather than ending the game, scoring 5 for a small rock and 3 for a medium or large one. Each extra shield adds 10 seconds (up to 30). Shields are 3% of objects on Easy, 2% on Medium, 1.2% on Hard. |
+| Green star | A bomb: every rock on screen blows up at once, +1 each. Bombs are 2% of objects on Easy, 1.2% on Medium, 0.8% on Hard. |
+| Purple | For 10 seconds, one of: makes the panel 25% longer, speeds up every rock by 1.5× ("FAST ROCKS"), or reverses the panel's spin ("REVERSE SPIN"). A third each. |
 
 Active effects and their seconds remaining show bottom-right.
 
